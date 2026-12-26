@@ -1,4 +1,4 @@
-{"version": "0.8.1", "packages": {"pygame": "pygame-ce", "numpy": "numpy", "moderngl": "moderngl"},
+{"version": "0.8.2", "packages": {"pygame": "pygame-ce", "numpy": "numpy", "moderngl": "moderngl"},
 "files": {
 "CREDITS.md": [1424, "bcce33c72f233162e442807d8a3647868c6fe94a4b81c803c0c02a481fe67022"],
 "data/earth.json": [359046, "07b08e6015762fa4b4a8cd855cd42141466b93bd5239045a51ca1b96cb6d5326"],
@@ -20,6 +20,6 @@
 "data/fonts/OFL-Barlow.txt": [4377, "186d750eb496a4c17a76385f82be6aea2ac1cf2de074a811d63786cf374ea73f"],
 "data/table.jpg": [89352, "6577085487ac32f90bf98f4257d95078a9889415854d0f3af6d307038d10acc6"],
 "launcher.py": [12645, "811480964b4c89268ec141b816f62a5f2d28ef3ff59cc18c901aefb858b0fd5f"],
-"orbistellar.py": [570354, "064fce66a54a3747a96e0bf33e78e7f17cbd4bd7e92327d53eee4c79695ebde6"],
+"orbistellar.py": [570723, "e00b133208bfa243ecd590cbe9c470f3622a5829f129ec707ce1007792333723"],
 "update_config.json": [407, "25b34d46e6d82b71265a0bba951e563e1719df3a7304d1ff7158abb4680e7082"]
 }}

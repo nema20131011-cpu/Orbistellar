@@ -15,7 +15,7 @@ except ImportError as err:
     print("Install what it needs with:  py -3 -m pip install pygame-ce numpy moderngl")
     sys.exit(1)
 
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 TITLE = "Orbistellar"
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "data")
 SETTINGS = os.path.join(HERE, "orbistellar_settings.json"); SAVES = os.path.join(HERE, "saves")
@@ -2646,6 +2646,7 @@ class Line:
             if len(self.inn) < 5 + n: break
             out.append((kind, bytes(self.inn[5:5 + n]))); del self.inn[:5 + n]
         return out
+    def share(self): return min(1., len(self.inn) / (5 + struct.unpack("!I", self.inn[:4])[0])) if len(self.inn) >= 5 else 0.          # how much of the message that is arriving now is here
     def close(self):
         self.flush(); self.open = False
         try: self.sock.close()
@@ -2911,7 +2912,7 @@ class Guest:
             w.version += 1; w.dirty = None if head.get("all") or w.dirty is None else w.dirty + np.concatenate(land).tolist(); P = m.P.copy(); m.reckon(); m.P = P
         if names & {"pact"} or "wars" in J or "seats" in J: m.friendly()
         if "rel" in names and self.own is not None and m.me: self.own_values(("rel",))
-        if head.get("all"): self.stage = "ready"; g.look_ < 3 or g.mode(0); g.tint(); g.p.redraw(); g.card_facts = None
+        if head.get("all"): self.stage = "ready"; g.close_lobby(); g.look_ < 3 or g.mode(0); g.tint(); g.p.redraw(); g.card_facts = None
         elif names & {"lord", "gov", "lone"} and g.tint(): g.p.redraw()
         c = g.clock; speed = SPEEDS[max(0, min(len(SPEEDS) - 1, int(head["s"])))]; c.speed, c.paused, self.wait = int(head["s"]), bool(head["stop"]), str(head["wait"])[:80]; host = T + float(head["p"]); here = c.hours + c.part; off = here - host
         if c.paused or self.wait or not -speed * 1.5 - 1 < off < speed * 3 + 1: here, off = host, 0.
@@ -3570,7 +3571,7 @@ class Game:
     def lobby_sheet(self):                                 # the page "Play together" on the start screen
         k, n = self.ui.k, self.net; s = Sheet(self, 20 * k, 20 * k, 420); s.title("Play together")
         if n:
-            s.para({"call": f"Calling {n.address}", "knock": "Your friend's game answers", "load": "Loading the world"}.get(n.stage, "Loading the world"), INK, 18); s.gap(); s.buttons([("Cancel", self.go_back, False)]); s.end(); return
+            s.para({"call": f"Calling {n.address}", "knock": "Your friend's game answers", "load": f"Loading the world, {n.line.share():.0%}" if n.line else ""}.get(n.stage, "The world is ready"), INK, 18); s.gap(); s.buttons([("Cancel", self.go_back, False)]); s.end(); return
         s.para("One of you hosts, the others join. You all need the same version of the game, and the same network in Radmin VPN or the same Wi-Fi."); s.gap(4); self.noted and s.para(self.noted, RED, 17); s.head("Your name"); s.entry("name", "Click here and type it"); s.head("Join a friend"); games = self.finder.games()
         for ip, q in games[:5]: ok = q["v"] == VERSION; s.option(f"{q['who']}, {day_text(START + timedelta(hours=q['t']))}", f"{many(q['n'], 'player')}, leads {self.sim.name(q['c']) if 0 < q['c'] < self.sim.C else 'no country'}, {ip}" if ok else f"plays version {q['v']}, you have {VERSION}", False, (lambda ip=ip: self.join(ip)) if ok else (lambda: None), "Join" if ok else "", dim=not ok)
         if not games: s.para("Looking for games of friends. Yours does not appear? Then type the address your friend sees.")
@@ -4489,8 +4490,8 @@ def togethertest(g, check, ids, ctx):                     # several players on t
     f = Finder(); end = time.time() + 4
     while time.time() < end and not f.found: f.step(); turn(1, .01, real=.005)
     q = next(iter(f.found.values()), None); f.close(); check(q and q["who"] == "Anna" and q["c"] == hu and q["n"] == 1 and q["v"] == VERSION, f"friends on the network see it ({q and (q['who'], q['n'])})")
-    h.open_lobby(); h.frame(); h.texts.update(name="Bela", address="127.0.0.1"); h.join("127.0.0"); check(h.net is None and "address" in h.noted, "a wrong address is explained"); h.join("127.0.0.1"); check(wait(lambda: h.net and h.net.stage == "ready"), f"a friend joins ({h.net.stage if h.net else h.noted})"); h.frame()
-    h.net.move(hu); wait(lambda: h.stage == "play", .5); check(h.stage == "pick", "nobody can take the country of another player"); h.close_lobby(); h.select(de); h.frame(); h.pick_country(de); check(wait(lambda: h.stage == "play"), "the friend leads Germany"); check(h.country == de and m.human[de] and h.sim.human[hu] and [int(q.c) for q in m.seats] == [hu, de], "both games know who leads what"); quiet()
+    h.open_lobby(); h.frame(); h.texts.update(name="Bela", address="127.0.0.1"); h.join("127.0.0"); check(h.net is None and "address" in h.noted, "a wrong address is explained"); h.join("127.0.0.1"); check(wait(lambda: h.net and h.net.stage == "ready"), f"a friend joins ({h.net.stage if h.net else h.noted})"); check(not h.lobby and h.finder is None, "the page Play together closes by itself when the world is there"); h.frame()
+    h.net.move(hu); wait(lambda: h.stage == "play", .5); check(h.stage == "pick", "nobody can take the country of another player"); h.select(de); h.frame(); h.pick_country(de); check(wait(lambda: h.stage == "play"), "the friend leads Germany"); check(h.country == de and m.human[de] and h.sim.human[hu] and [int(q.c) for q in m.seats] == [hu, de], "both games know who leads what"); quiet()
     # ---- the same world on both sides
     def same(what, tabs=TABS):
         quiet(); n = h.sim; bad = []
@@ -4545,7 +4546,7 @@ def togethertest(g, check, ids, ctx):                     # several players on t
     m.truce.clear(); g.do("quit_bloc"); m.pact[hu] = m.pact[:, hu] = False; fall(hu, ch); g.after(); g.frame(); check(m.fallen and g.tab == "World", "the country of the host falls"); g.net.move(ro if not m.human[ro] else ids["Greece"]); check(not m.fallen and g.country == m.me != hu and wait(lambda: n.human[g.country] and not n.human[hu]), "and the host goes on with another one"); same("with a new country of the host", ("Economy", "World")); g.do("train", 0); check(any(q[0] == g.country for q in m.queue), "and gives orders there"); us_ = g.country
     # ---- saving, ending, and going on another day
     check(g.save() and os.path.exists(os.path.join(SAVES, "together", w.countries[us_]["tag"] + ".json")) and not os.path.exists(os.path.join(SAVES, w.countries[us_]["tag"] + ".json")), "games together are saved in their own folder"); t = m.t; armies = json.dumps(m.pack_armies(m.seat_of(at).armies), default=loose); g.leave(); check(wait(lambda: h.net is None) and h.stage == "pick" and "closed" in h.noted, f"everybody hears that the host has closed the game ({h.noted})"); h.frame(); [b.s.close() for b in bots]; bots.clear(); check(g.stage == "pick" and us_ in g.saves, "the host finds it in the list"); g.begin(us_, g.saves[us_]); m = g.sim; check(m.t == t and at in m.away and m.away[at].who == "Bela" and not m.human[at], "after loading, the places of the friends are free"); g.clock.paused = True
-    h.join("127.0.0.1"); check(wait(lambda: h.net and h.net.stage == "ready"), "the friend joins again"); h.close_lobby(); h.frame(); h.pick_country(at); wait(lambda: h.stage == "play"); quiet(); n = h.sim; check(json.dumps(m.pack_armies(m.seat_of(at).armies), default=loose) == armies and len(n.armies) == len(m.seat_of(at).armies), "and has the old armies"); same("in the loaded game"); h.leave(); check(h.net is None and h.stage == "pick" and wait(lambda: len(m.seats) == 1) and not m.human[at], "the friend leaves, the host goes on"); h.close_lobby(); h.begin(ids["Austria"]); h.clock.paused = False; turn(30); check(h.net is None and h.sim.t > 0 and not h.away, "and can play alone afterwards"); g.host_off(); check(g.net is None and g.stage == "play" and g.folder == "together", "the host can go on alone"); g.leave(); g.begin(hu); check(g.folder == "", "a new game alone is saved with your own games"); g.friends = True; g.texts["name"] = "Anna"; g.frame(); g.let_in(); check(g.net and g.folder == "together", "a running game can be opened for friends"); g.host_off()
+    h.join("127.0.0.1"); check(wait(lambda: h.net and h.net.stage == "ready"), "the friend joins again"); check(not h.lobby, "and sees the countries"); h.frame(); h.pick_country(at); wait(lambda: h.stage == "play"); quiet(); n = h.sim; check(json.dumps(m.pack_armies(m.seat_of(at).armies), default=loose) == armies and len(n.armies) == len(m.seat_of(at).armies), "and has the old armies"); same("in the loaded game"); h.leave(); check(h.net is None and h.stage == "pick" and wait(lambda: len(m.seats) == 1) and not m.human[at], "the friend leaves, the host goes on"); h.close_lobby(); h.begin(ids["Austria"]); h.clock.paused = False; turn(30); check(h.net is None and h.sim.t > 0 and not h.away, "and can play alone afterwards"); g.host_off(); check(g.net is None and g.stage == "play" and g.folder == "together", "the host can go on alone"); g.leave(); g.begin(hu); check(g.folder == "", "a new game alone is saved with your own games"); g.friends = True; g.texts["name"] = "Anna"; g.frame(); g.let_in(); check(g.net and g.folder == "together", "a running game can be opened for friends"); g.host_off()
 def pacttest(g, check, ids, ctx):                         # alliances with a name, and puppets
     w = g.w; hu, au, sk, se, us, ru, ua, de = (ids[q] for q in ("Hungary", "Austria", "Slovakia", "Serbia", "United States", "Russia", "Ukraine", "Germany"))
     def fresh(who, days=0):
