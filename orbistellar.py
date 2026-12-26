@@ -15,7 +15,7 @@ except ImportError as err:
     print("Install what it needs with:  py -3 -m pip install pygame-ce numpy moderngl")
     sys.exit(1)
 
-VERSION = "0.8.2"
+VERSION = "0.8.3"
 TITLE = "Orbistellar"
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "data")
 SETTINGS = os.path.join(HERE, "orbistellar_settings.json"); SAVES = os.path.join(HERE, "saves")
@@ -3804,13 +3804,15 @@ class Game:
             if m.money[me] < 0: s.sum("Interest on debt", cash(-m.interest[me]), RED)
             if m.advert[me] > 0: s.sum("Propaganda", cash(-m.advert[me]), RED)
             if abs(m.dues[me]) > .5: s.sum("From other countries" if m.dues[me] > 0 else "To other countries", cash(m.dues[me], True), RED if m.dues[me] < 0 else INK)
-            s.sum("Every day", cash(m.bill[me], True), RED if m.bill[me] < 0 else GREEN, True); s.head("Goods a day"); X = [s.l + v * k for v in (150, 225, 290)] + [s.r]
-            for a, x in zip(("You make", "Need", "Arrives", "Price"), X): s.put(a, x, s.y - 4 * k, 15, DIM, side=1)
+            s.sum("Every day", cash(m.bill[me], True), RED if m.bill[me] < 0 else GREEN, True); s.head("Goods a day"); X = [s.l + v * k for v in (120, 176, 284)] + [s.r]
+            for a, x in zip(("You make", "Need", "World market", "Price"), X): s.put(a, x, s.y - 4 * k, 15, DIM, side=1)
             s.y += 18 * k
             for j, g in enumerate(GOODS):
-                ok = m.got[me, j]; s.put(g, s.l, s.y, 17, INK)
-                for v, x, col in ((f"{m.Out[me, j]:.1f}", X[0], INK), (f"{m.need[me, j]:.1f}", X[1], INK), (f"{ok:.0%}", X[2], RED if ok < .95 else INK), (f"${m.price[j]:.2f} m", X[3], RED if m.price[j] > PRICE[j] * 1.4 else INK)): s.put(v, x, s.y, 17, col, side=1)
+                s.put(g, s.l, s.y, 17, INK)
+                buy, sell = m.bought[me, j], m.sold[me, j]; trade = f"{buy:.1f} bought" if buy >= .05 else f"{sell:.1f} sold" if sell >= .05 else "nothing"
+                for v, x, col in ((f"{m.Out[me, j]:.1f}", X[0], INK), (f"{m.need[me, j]:.1f}", X[1], INK), (trade, X[2], INK if trade != "nothing" else DIM), (f"${m.price[j]:.2f} m", X[3], RED if m.price[j] > PRICE[j] * 1.4 else INK)): s.put(v, x, s.y, 17, col, side=1)
                 s.y += 24 * k
+            miss = [f"{g.lower()} {(1 - m.got[me, j]) * m.need[me, j]:.1f}" for j, g in enumerate(GOODS) if m.got[me, j] < .995]; miss and s.para("Still missing: " + ", ".join(miss), RED, 17)
             s.row("Power", f"{big(m.Pow[me])} made, {big(m.load[me])} used", RED if m.power[me] < .99 else INK, 64); s.para("What you lack is bought on the world market, what you have too much of is sold. Enemies do not trade with you."); s.head("Factories that make weapons")
             s.step(f"Now {m.share[me]:.0%}, changes by 1% a day", f"{m.goal[me]:.0%}", lambda: self.do("arms_share", -1), lambda: self.do("arms_share", 1)); s.head("Who serves in the army")
             for i, (a, share, work) in enumerate(SERVICE): s.option(a, f"up to {share * (1 + m.mods['men'][me]):.1%} of the people, factories work at {work:.0%}", m.service[me] == i, lambda i=i: self.do("service", i))
@@ -4216,7 +4218,7 @@ def simtest(g, check, ids, ctx):                          # economy, armies, war
     check(max(full) <= 1, f"repainting a patch gives the same map as repainting the world (differences {full})"); w.give([5000], hu); g.p.repaint(); ctx.finish(); t = time.perf_counter()
     for i in range(10): w.give([5000 + i], hu + i); g.p.repaint(); ctx.finish()
     check((time.perf_counter() - t) < .25, f"a patch takes {(time.perf_counter() - t) * 100:.0f} ms"); w.reset(); m = Sim(w); check(len(m.units(ids["Vatican City"])) == 0, "the Vatican has no army"); check(m.n > 1500 and all(m.bill[1:] > 0), f"{m.n} brigades, and every country can pay its bills on the first day")
-    check(m.pact[hu, sk] and not m.pact[hu, au] and m.war[ru, uk] and m.war[uk, ru], "alliances and the war in Ukraine are there"); lines = (m.need.sum(0) / m.Out.sum(0)).round(2).tolist(); check(all(.85 < v < 1 for v in lines), f"the world makes a little more than it needs {lines}")
+    check(m.pact[hu, sk] and not m.pact[hu, au] and m.war[ru, uk] and m.war[uk, ru], "alliances and the war in Ukraine are there"); lines = (m.need.sum(0) / m.Out.sum(0)).round(2).tolist(); check(all(.85 < v < 1 for v in lines), f"the world makes a little more than it needs {lines}"); check(np.allclose(m.Out + m.bought - m.sold, m.need * m.got + np.maximum(0, m.Out - m.need - m.sold), atol=1e-6) and np.allclose(m.bought.sum(0), m.sold.sum(0)), "made and bought goods add up to what arrives, and everything bought was sold by somebody")
     # economy: weapons cost taxes, an embargo hurts, buildings and brigades arrive on time
     a = m.tax[hu]; m.share[hu] = .5; m.market(); check(m.tax[hu] < a * .75, "making weapons costs taxes"); m.share[hu] = .08; keep = m.war.copy(); m.war[hu] = True; m.war[hu, hu] = False; m.war[:, hu] = m.war[hu]; m.market(); check(m.eff[hu] < .75, f"at war with everybody industry falls to {m.eff[hu]:.0%}"); m.war = keep; m.market()
     m.me = hu; m.friendly(); home = int(m.seat[hu]); m.money[hu] = 60000; f = m.Fac[hu]; check(m.build(hu, 0, home) is None and m.build(hu, 0, home) is None and m.build(hu, 0, home) is not None, "builders have a limit"); check(m.build(hu, 0, int(m.seat[au])) == "This is not your land", "nobody builds on foreign land"); n = len(m.units(hu)); check(m.train(hu, 0) is None, "a brigade can be trained")
