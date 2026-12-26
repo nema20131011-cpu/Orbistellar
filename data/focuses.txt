@@ -1,7 +1,7 @@
 # The focus trees of Orbistellar. You can change this file with Notepad.
 #
 # [Country]  starts a tree. [*] is the tree for everybody without a tree of their own.
-# [+] is added to the right of every tree: the race for the best AI, and what only one kind of government can do.
+# [+] is added to the right of every tree: sea and sky, the race for the best AI, and what only one kind of government can do.
 # = Heading | first column | last column
 # short name | Name | picture | column row | days, money, support | needs | closes | when | what it does | text
 #
@@ -13,11 +13,13 @@
 # what it does, separated with ;
 #   fac pow oil metal chips data  new industry, as a share of the factories (or power plants) the country has; data: AI data centers, at least one
 #   arms troops0..troops4    weapons for brigades, or new brigades, as a share of the army
+#   ships planes         new ships and planes, as a share of the usual fleet; shield N: better air defence in N states
 #   forts WHO   mood N   calm N   fear N   aid N
 #   rel N WHO   ally WHO   guard WHO   press WHO   peace WHO   talks WHO
 #   gov KIND        this kind of government takes over. Such a focus can be done again later
 #   for good, as a share (.05 is 5%): work tax serv plants build train atk def fire men wage room
-#                   learn (what data centers find out), drone (how hard drones hit), and like N (support)
+#                   learn (what data centers find out), drone (how hard drones hit), sea and air (how hard ships and planes hit),
+#                   and like N (support)
 # WHO: country names with commas, or foe, friend, neighbours, allies, same (the same kind of government), rich (the richest others)
 # picture: arm ballot bank banner bath battery bench books bridge bulb cap car castle cellar chess chip coffee
 #   coins compass crane crates crowd crown cube dam desk dial dove drone factory flags flask fort gears gearwheat
@@ -271,43 +273,52 @@ guard | Never again | flags | 8 3 | 50 8 4 | built,europe |  | peace Russia | gu
 free | A quiet morning | sun | 7.5 4 | 60 10 2 | baltic/guard |  |  | like 6; tax .06; calm 10 | Coffee on a balcony, and nothing in the sky but birds.
 
 [+]
-= Artificial intelligence | 0 | 1
-aiplan | A plan for AI | network | 0.5 0 | 35 6 3 |  |  |  | learn .10 | First somebody has to explain to the ministers what it is. Then to the others.
-aihall | Our own data center | hall | 0 1 | 70 30 4 | aiplan |  |  | data .025 | A hall without windows, twelve fans on the roof, and a hum you can hear in the next village.
-aiplug | Power for the machines | plug | 1 1 | 45 10 3 | aiplan |  |  | pow .12; chips .05 | One hall needs as much power as a town. The town would like to keep its own.
-aiopen | AI for everybody | laptop | 0 2 | 45 5 2 | aihall/aiplug | aikeep |  | learn .10; rel 8 neighbours; like 2 | What we find out, anybody may read. Others find our mistakes for us.
-aikeep | Behind closed doors | vault | 1 2 | 45 6 4 | aihall/aiplug | aiopen |  | learn .05; drone .08; plants .05 | The best ideas stay in a room with a very thick door.
-airule | Rules before speed | stopper | 0 3 | 45 5 1 | aiopen/aikeep | aifast |  | like 5; learn -.05; calm 4 | Every machine gets a red button, and somebody who is allowed to press it.
-aifast | As fast as we can | dial | 1 3 | 45 8 7 | aiopen/aikeep | airule |  | learn .20; like -4 | Whoever stops to think is overtaken by somebody who does not.
-aidesk | A helper at every desk | desk | 0 4 | 55 10 4 | airule/aifast |  |  | work .05 | It writes the letters, counts the hours and never drinks the coffee.
-aieyes | Drones that find their way | swarm | 1 4 | 55 11 5 | airule/aifast |  |  | drone .15; atk .02 | They no longer need a pilot, only a place to go.
-= Democratic | 2 | 2
-gdem | Free elections | ballot | 2 0 | 60 4 10 | | | party democratic 35 | gov democratic | Ballot boxes in every school, and in the evening nobody knows yet who has won.
-gask | Ask the people | crowd | 2 1 | 45 6 0 | | | gov democratic | mood 14; like 2 | One question, a simple yes or no, and a government that keeps to the answer.
-gpress | Newspapers without fear | newspaper | 2 2 | 40 6 3 | gask | | gov democratic | work .03; like 2; calm 4 | They write what goes wrong, every morning. It gets repaired sooner that way.
-glaw | One law for everybody | scales | 2 3 | 55 9 5 | gpress | | gov democratic | tax .05; calm 6 | A minister and a baker stand in front of the same judge.
-gclub | Friends of the vote | flags | 2 4 | 50 8 4 | glaw | | gov democratic | rel 10 same; aid 4 | Countries that count their votes also count on each other.
-= Communist | 3 | 3
-gcom | Red flags in the square | march | 3 0 | 60 4 10 | | | party communist 35 | gov communist | They came for the first of May and did not go home again.
-gown | The factories belong to everyone | gearwheat | 3 1 | 60 8 6 | | | gov communist | work .07; rel -10 rich | The people who work there decide what is made. The former owners do not like it.
-gplan | The great plan | crane | 3 2 | 55 14 4 | gown | | gov communist | build -.10; fac .06 | Every beam and every bolt has its place, five years ahead.
-gwork | A home and a job for all | houses | 3 3 | 50 13 0 | gplan | | gov communist | like 6; serv .05 | Nobody is left outside. It costs a lot, and it is worth it.
-gcomr | Comrades abroad | links | 3 4 | 45 7 4 | gwork | | gov communist | rel 18 same; arms .15 | Old songs, new contracts and a train full of crates.
-= Nationalist | 4 | 4
-gnat | A new national movement | torch | 4 0 | 60 4 10 | | | party nationalist 35 | gov nationalist | It began in a small hall with forty chairs. Today the square is not large enough.
-gfirst | Our country first | banner | 4 1 | 45 5 4 | | | gov nationalist | men .15; mood 6; rel -8 neighbours | Many more people join the army. The neighbours begin to count their own.
-gbuy | Buy what we make | shop | 4 2 | 50 7 5 | gfirst | | gov nationalist | fac .05; tax .04; rel -6 rich | Our bread, our shoes, our cars. The rest costs extra at the border.
-gmaps | The old maps | oldmap | 4 3 | 45 5 6 | gbuy | | gov nationalist | press foe; fear 6; like 3 | On the wall hangs a map from another century. It gets looked at a lot.
-gwatch | Everybody stands guard | shield | 4 4 | 50 8 4 | gmaps | | gov nationalist | def .06; train -.10 | Every village knows who goes where when the bell rings.
-= Royal | 5 | 5
-groy | The crown returns | crown | 5 0 | 60 5 8 | | | party royal 35 | gov royal | It lay in a museum for a long time. Now it is needed again.
-gday | A day for the crown | throne | 5 1 | 40 6 0 | | | gov royal | like 4; rel 12 same | Bells, horses and children with small flags. Other kingdoms send their best wishes.
-gwed | A royal wedding | rings | 5 2 | 40 9 0 | gday | | gov royal | mood 14; rel 8 neighbours | For one weekend nobody talks about politics.
-gguard | The royal guard | sabres | 5 3 | 50 9 4 | gwed | | gov royal | troops0 .06; def .03 | They look fine on parade, and they are even better in the field.
-gtreas | The royal treasury | coins | 5 4 | 55 5 4 | gguard | | gov royal | tax .07; calm 4 | What the family collected for centuries now works for the country.
-= Military | 6 | 6
-gmil | The generals take over | cap | 6 0 | 30 3 14 | | | party military 35 | gov military | Tanks at the bridges, marches on the radio, and a short speech at noon.
-ggen | The generals decide | medal | 6 1 | 40 5 5 | | | gov military | train -.12; atk .03; like -3 | Short meetings, clear orders. Not everybody likes the tone.
-gorder | Every factory has its orders | factory | 6 2 | 50 9 5 | ggen | | gov military | plants .14; work .02 | The list comes in the morning, the trucks come in the evening.
-gquiet | Quiet streets | street | 6 3 | 40 5 6 | gorder | | gov military | work .05; like -4 | After ten in the evening only the patrols are out.
-gschool | A school for officers | plan | 6 4 | 55 9 4 | gquiet | | gov military | atk .04; fire .06 | They study the lost battles more than the won ones.
+= Sea and sky | 0 | 1
+seaeye | Watch the coast and the clouds | lighthouse | 0.5 0 | 35 6 3 |  |  |  | shield 2; sea .02; air .02 | Somebody is awake at every hour, with a telescope, a radio and a thermos flask.
+seayard | Shipyards that never sleep | ship | 0 1 | 55 16 4 | seaeye |  |  | ships .12 | A ship needs years. It helps when nobody goes home at five.
+seawing | New planes for old | plane | 1 1 | 55 14 4 | seaeye |  |  | planes .12 | Some of the old ones are older than their pilots.
+seabase | Harbours far away | island | 0 2 | 45 8 5 | seayard |  |  | sea .08 | Fuel, water and a workshop on the other side of the sea.
+seanet | One radio for everybody | radio | 1 2 | 45 8 3 | seawing |  |  | air .08 | Until now every wing had its own radio, and its own words for the same thing.
+searoute | Safe routes for traders | compass | 0 3 | 50 9 2 | seabase |  |  | sea .05; tax .03 | Merchant ships sail together now, and somebody looks after them.
+searoof | A roof over the towns | scan | 1 3 | 50 14 1 | seanet |  |  | shield 4; like 2 | It cannot be seen, and people sleep better under it.
+seaone | Sailors and pilots at one table | links | 0.5 4 | 60 12 6 | searoute/searoof |  |  | sea .05; air .05; planes .06 | They have not agreed on the coffee yet. On everything else they have.
+= Artificial intelligence | 2 | 3
+aiplan | A plan for AI | network | 2.5 0 | 35 6 3 |  |  |  | learn .10 | First somebody has to explain to the ministers what it is. Then to the others.
+aihall | Our own data center | hall | 2 1 | 70 30 4 | aiplan |  |  | data .025 | A hall without windows, twelve fans on the roof, and a hum you can hear in the next village.
+aiplug | Power for the machines | plug | 3 1 | 45 10 3 | aiplan |  |  | pow .12; chips .05 | One hall needs as much power as a town. The town would like to keep its own.
+aiopen | AI for everybody | laptop | 2 2 | 45 5 2 | aihall/aiplug | aikeep |  | learn .10; rel 8 neighbours; like 2 | What we find out, anybody may read. Others find our mistakes for us.
+aikeep | Behind closed doors | vault | 3 2 | 45 6 4 | aihall/aiplug | aiopen |  | learn .05; drone .08; plants .05 | The best ideas stay in a room with a very thick door.
+airule | Rules before speed | stopper | 2 3 | 45 5 1 | aiopen/aikeep | aifast |  | like 5; learn -.05; calm 4 | Every machine gets a red button, and somebody who is allowed to press it.
+aifast | As fast as we can | dial | 3 3 | 45 8 7 | aiopen/aikeep | airule |  | learn .20; like -4 | Whoever stops to think is overtaken by somebody who does not.
+aidesk | A helper at every desk | desk | 2 4 | 55 10 4 | airule/aifast |  |  | work .05 | It writes the letters, counts the hours and never drinks the coffee.
+aieyes | Drones that find their way | swarm | 3 4 | 55 11 5 | airule/aifast |  |  | drone .15; atk .02 | They no longer need a pilot, only a place to go.
+= Democratic | 4 | 4
+gdem | Free elections | ballot | 4 0 | 60 4 10 | | | party democratic 35 | gov democratic | Ballot boxes in every school, and in the evening nobody knows yet who has won.
+gask | Ask the people | crowd | 4 1 | 45 6 0 | | | gov democratic | mood 14; like 2 | One question, a simple yes or no, and a government that keeps to the answer.
+gpress | Newspapers without fear | newspaper | 4 2 | 40 6 3 | gask | | gov democratic | work .03; like 2; calm 4 | They write what goes wrong, every morning. It gets repaired sooner that way.
+glaw | One law for everybody | scales | 4 3 | 55 9 5 | gpress | | gov democratic | tax .05; calm 6 | A minister and a baker stand in front of the same judge.
+gclub | Friends of the vote | flags | 4 4 | 50 8 4 | glaw | | gov democratic | rel 10 same; aid 4 | Countries that count their votes also count on each other.
+= Communist | 5 | 5
+gcom | Red flags in the square | march | 5 0 | 60 4 10 | | | party communist 35 | gov communist | They came for the first of May and did not go home again.
+gown | The factories belong to everyone | gearwheat | 5 1 | 60 8 6 | | | gov communist | work .07; rel -10 rich | The people who work there decide what is made. The former owners do not like it.
+gplan | The great plan | crane | 5 2 | 55 14 4 | gown | | gov communist | build -.10; fac .06 | Every beam and every bolt has its place, five years ahead.
+gwork | A home and a job for all | houses | 5 3 | 50 13 0 | gplan | | gov communist | like 6; serv .05 | Nobody is left outside. It costs a lot, and it is worth it.
+gcomr | Comrades abroad | links | 5 4 | 45 7 4 | gwork | | gov communist | rel 18 same; arms .15 | Old songs, new contracts and a train full of crates.
+= Nationalist | 6 | 6
+gnat | A new national movement | torch | 6 0 | 60 4 10 | | | party nationalist 35 | gov nationalist | It began in a small hall with forty chairs. Today the square is not large enough.
+gfirst | Our country first | banner | 6 1 | 45 5 4 | | | gov nationalist | men .15; mood 6; rel -8 neighbours | Many more people join the army. The neighbours begin to count their own.
+gbuy | Buy what we make | shop | 6 2 | 50 7 5 | gfirst | | gov nationalist | fac .05; tax .04; rel -6 rich | Our bread, our shoes, our cars. The rest costs extra at the border.
+gmaps | The old maps | oldmap | 6 3 | 45 5 6 | gbuy | | gov nationalist | press foe; fear 6; like 3 | On the wall hangs a map from another century. It gets looked at a lot.
+gwatch | Everybody stands guard | shield | 6 4 | 50 8 4 | gmaps | | gov nationalist | def .06; train -.10 | Every village knows who goes where when the bell rings.
+= Royal | 7 | 7
+groy | The crown returns | crown | 7 0 | 60 5 8 | | | party royal 35 | gov royal | It lay in a museum for a long time. Now it is needed again.
+gday | A day for the crown | throne | 7 1 | 40 6 0 | | | gov royal | like 4; rel 12 same | Bells, horses and children with small flags. Other kingdoms send their best wishes.
+gwed | A royal wedding | rings | 7 2 | 40 9 0 | gday | | gov royal | mood 14; rel 8 neighbours | For one weekend nobody talks about politics.
+gguard | The royal guard | sabres | 7 3 | 50 9 4 | gwed | | gov royal | troops0 .06; def .03 | They look fine on parade, and they are even better in the field.
+gtreas | The royal treasury | coins | 7 4 | 55 5 4 | gguard | | gov royal | tax .07; calm 4 | What the family collected for centuries now works for the country.
+= Military | 8 | 8
+gmil | The generals take over | cap | 8 0 | 30 3 14 | | | party military 35 | gov military | Tanks at the bridges, marches on the radio, and a short speech at noon.
+ggen | The generals decide | medal | 8 1 | 40 5 5 | | | gov military | train -.12; atk .03; like -3 | Short meetings, clear orders. Not everybody likes the tone.
+gorder | Every factory has its orders | factory | 8 2 | 50 9 5 | ggen | | gov military | plants .14; work .02 | The list comes in the morning, the trucks come in the evening.
+gquiet | Quiet streets | street | 8 3 | 40 5 6 | gorder | | gov military | work .05; like -4 | After ten in the evening only the patrols are out.
+gschool | A school for officers | plan | 8 4 | 55 9 4 | gquiet | | gov military | atk .04; fire .06 | They study the lost battles more than the won ones.

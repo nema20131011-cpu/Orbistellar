@@ -1,4 +1,4 @@
-{"version": "0.8.4", "packages": {"pygame": "pygame-ce", "numpy": "numpy", "moderngl": "moderngl"},
+{"version": "0.9.0", "packages": {"pygame": "pygame-ce", "numpy": "numpy", "moderngl": "moderngl"},
 "files": {
 "CREDITS.md": [1424, "bcce33c72f233162e442807d8a3647868c6fe94a4b81c803c0c02a481fe67022"],
 "data/earth.json": [359046, "07b08e6015762fa4b4a8cd855cd42141466b93bd5239045a51ca1b96cb6d5326"],
@@ -11,15 +11,17 @@
 "data/flags.png": [390885, "488901683696a81e52aff2f6119af54571f2e4ed66bb7465ce575fd7cf0dbc6f"],
 "data/focus.jpg": [1166194, "26b49c8b3d6f12825bce8f5ec049239cc0d2a75be17faaa7fbe30d83ff69f90a"],
 "data/focus.json": [1041, "56959ca2170268eeae465e68e245128888727127ec625398d31677f6c14ff1fe"],
-"data/focuses.txt": [40291, "b348bcb60ecd918b5d9cb2edb5d0815a2eae714e2e67ea74360c4ae2422d0683"],
+"data/focuses.txt": [41782, "b15cd862ead58e87d5a7d8210919ef278eb4961afc05b22b3c685a4329cf8a35"],
 "data/fonts/Alegreya-Italic.ttf": [425852, "fa915eec76227935dc5fb678953c94b71287c360928013cfdb441dfe52f5a391"],
 "data/fonts/AlegreyaSC-Bold.ttf": [378796, "3ef96cbf3be7b84d9dff9b1aa1e2ac40eec0cf323ccd0638395cdef9c5a91528"],
 "data/fonts/BarlowSemiCondensed-Medium.ttf": [105560, "4998b693a190b76f2b11315844345a8546c1e2e6a320905507a9eed04edf8b48"],
 "data/fonts/BarlowSemiCondensed-SemiBold.ttf": [109772, "bd299f4bc5b44d30be8d42e9bad3a5df7d66af1cd55d0ed72a8b8916360a1424"],
 "data/fonts/OFL-Alegreya.txt": [4395, "f6f60d5d4cf4f4b1fc4e41353c897a2f5a16e6396c0cd8fa8bdfd2f4586a9a68"],
 "data/fonts/OFL-Barlow.txt": [4377, "186d750eb496a4c17a76385f82be6aea2ac1cf2de074a811d63786cf374ea73f"],
+"data/news.jpg": [682931, "00752d76e3fce58186d6b9af6a876726499dee86014374ff3bb5660785a9c14b"],
+"data/news.json": [235, "faa3d77840385039a1164f690ae38f12e2e733f714cdd28a6144e3605f09d193"],
 "data/table.jpg": [89352, "6577085487ac32f90bf98f4257d95078a9889415854d0f3af6d307038d10acc6"],
 "launcher.py": [12645, "811480964b4c89268ec141b816f62a5f2d28ef3ff59cc18c901aefb858b0fd5f"],
-"orbistellar.py": [613613, "45dd73fcb513d3757d0cb7cced2dd4ba53ef7aa5830c2c8b38a781eb6c656d49"],
+"orbistellar.py": [741212, "bef5cb63c795e2907857d69b133f639d88b5cb2595b613ae6ebfbd1476a0bbd3"],
 "update_config.json": [407, "25b34d46e6d82b71265a0bba951e563e1719df3a7304d1ff7158abb4680e7082"]
 }}
