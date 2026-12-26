@@ -1,0 +1,5 @@
+# your own games stay on your PC
+saves/
+__pycache__/
+*.bak
+*.tmp

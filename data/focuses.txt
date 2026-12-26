@@ -1,0 +1,313 @@
+# The focus trees of Orbistellar. You can change this file with Notepad.
+#
+# [Country]  starts a tree. [*] is the tree for everybody without a tree of their own.
+# [+] is added to the right of every tree: the race for the best AI, and what only one kind of government can do.
+# = Heading | first column | last column
+# short name | Name | picture | column row | days, money, support | needs | closes | when | what it does | text
+#
+# money: how many days of taxes it costs. support: how many points of the people's support it costs.
+# needs: "a,b" means both, "a/b" means one of them. closes: these can never be chosen any more.
+# when: war, peace, or with a country: war Russia, peace Russia.
+#   gov KIND        only with this kind of government: democratic, communist, nationalist, royal, military
+#   party KIND 35   only when at least 35% of the people support this kind
+# what it does, separated with ;
+#   fac pow oil metal chips data  new industry, as a share of the factories (or power plants) the country has; data: AI data centers, at least one
+#   arms troops0..troops4    weapons for brigades, or new brigades, as a share of the army
+#   forts WHO   mood N   calm N   fear N   aid N
+#   rel N WHO   ally WHO   guard WHO   press WHO   peace WHO   talks WHO
+#   gov KIND        this kind of government takes over. Such a focus can be done again later
+#   for good, as a share (.05 is 5%): work tax serv plants build train atk def fire men wage room
+#                   learn (what data centers find out), drone (how hard drones hit), and like N (support)
+# WHO: country names with commas, or foe, friend, neighbours, allies, same (the same kind of government), rich (the richest others)
+# picture: arm ballot bank banner bath battery bench books bridge bulb cap car castle cellar chess chip coffee
+#   coins compass crane crates crowd crown cube dam desk dial dove drone factory flags flask fort gears gearwheat
+#   globe greatwall gun hall heart helmet hospital houses ice island lake lantern laptop lighthouse links march medal
+#   megaphone metro mine mountains network newspaper oil oldmap parliament phone piggy pipes plan plane plug posters posts pram pylon radio
+#   reactor rings road robot rocket sabres scales scan servers shield ship shop solar soldiers sprout stars steel stopper street
+#   suitcase sun swarm table tank television throne torch train treaty truck vault wafer wheat wind
+
+[*]
+= Economy | 0 | 2
+industry | A plan for industry | factory | 1 0 | 35 8 5 |  |  |  | fac .06 | Before anything is built, somebody has to decide where.
+home | Build it ourselves | crane | 0 1 | 50 14 7 | industry | open |  | fac .10; room .25 | New factories in towns that lost their old ones. They belong to us.
+open | Open the doors | ship | 1 1 | 45 5 6 | industry | home |  | tax .07; rel 8 neighbours; like -2 | Companies from abroad may build here. They bring money, and they take some home.
+grid | A stronger grid | pylon | 2 1 | 45 10 4 | industry |  |  | pow .15 | More power plants and thicker cables, so that no factory stands still.
+science | Money for science | flask | 0 2 | 55 12 6 | home/open |  |  | work .04 | Laboratories do not earn anything for years. Then they do.
+chips | The first clean rooms | chip | 1 2 | 60 16 7 | home/open,grid |  |  | chips .10 | Chips need clean air, clean water and a lot of patience.
+soil | Look under our own soil | mine | 2 2 | 50 9 6 | grid |  |  | metal .12; oil .06 | Old mines are opened again and new wells are drilled.
+rail | Tracks and roads | train | 1 3 | 45 11 5 | chips/soil |  |  | build -.15; fac .04 | What takes a month to deliver takes a month longer to build.
+peak | An economy that carries itself | coins | 1 4 | 65 18 8 | rail,science |  |  | fac .08; tax .04 | Good years are used to get ready for bad ones.
+= People | 3 | 4
+listen | Listen to the country | bench | 3.5 0 | 35 8 0 |  |  |  | mood 10 | Ministers travel from town to town and mostly keep quiet.
+schools | Better schools | books | 3 1 | 50 10 2 | listen |  |  | like 3; work .02 | Smaller classes, warm rooms and teachers who stay.
+health | New hospitals | hospital | 4 1 | 50 12 1 | listen |  |  | like 4; serv .05 | Nobody should have to drive two hours to see a doctor.
+lowtax | Lower taxes | piggy | 3 2 | 35 4 0 | schools/health | hightax |  | tax -.05; like 7 | People keep more of what they earn, and the state has to manage with less.
+hightax | Higher taxes | bank | 4 2 | 35 2 13 | schools/health | lowtax |  | tax .08; like -5 | Nobody is happy about it, but the money is needed.
+trust | A country that trusts itself | heart | 3.5 3 | 50 9 3 | lowtax/hightax |  |  | like 4; men .10 | People help where they are needed, also when nobody tells them to.
+= Army | 5 | 6
+review | A close look at the army | helmet | 5.5 0 | 35 5 5 |  |  |  | train -.10; arms .10 | How many trucks do we have, and how many of them can drive?
+large | A large army | soldiers | 5 1 | 45 7 9 | review | small |  | men .25; wage -.10 | Everybody learns to defend the country, and it does not cost much.
+small | A small, modern army | tank | 6 1 | 50 12 6 | review | large |  | atk .05; def .04; fire .05 | Fewer soldiers, but each of them knows exactly what to do.
+stores | Full stores | crates | 5 2 | 40 10 5 | large/small |  |  | arms .35 | The shelves were empty for thirty years. Not any more.
+plants | New arms plants | gun | 6 2 | 50 12 7 | large/small |  |  | plants .12 | Lines that made tractors now make armoured vehicles as well.
+border | Forts on the border | fort | 5 3 | 45 8 5 | stores |  |  | forts foe; def .03 | Concrete does not start a war, and it makes others think twice.
+drones | Eyes in the sky | drone | 6 3 | 45 9 5 | plants |  |  | fire .10; troops4 .12 | Small, cheap and everywhere.
+staff | Officers who think ahead | plan | 5.5 4 | 55 9 6 | border/drones |  |  | atk .04; def .04; train -.10 | A good plan saves more people than a thick wall.
+= World | 7 | 8
+voice | A voice in the world | globe | 7.5 0 | 35 5 4 |  |  |  | calm 6; rel 7 neighbours | New embassies, and people in them who listen.
+calm | Peace with the neighbours | dove | 7 1 | 45 6 6 | voice | loud |  | peace foe; calm 5 | Somebody has to be the first to stop repeating the old story.
+loud | Speak with a loud voice | megaphone | 8 1 | 40 6 8 | voice | calm |  | press foe; atk .03 | We have asked politely for long enough.
+friend | Look for a friend | treaty | 7 2 | 45 6 5 | calm |  |  | ally friend | It is easier to sleep when somebody else is awake too.
+ready | Ready for anything | shield | 8 2 | 45 10 8 | loud |  |  | troops2 .10; plants .05; fear 4 | New brigades drive through the capital, and the neighbours count them.
+together | Stronger together | links | 7 3 | 45 7 4 | friend |  |  | rel 10 allies; tax .03 | Shared bridges, shared cables, shared exercises.
+respect | Respect | chess | 8 3 | 45 8 7 | ready |  |  | atk .04; def .03; like 2 | They may not like us, but they pick up when we call.
+table | A place at the table | table | 7.5 4 | 60 12 6 | together/respect |  |  | like 4; tax .03; calm 10 | When important things are decided, there is now a chair with our name on it.
+
+[Hungary]
+= Industry | 0 | 2
+county | Work in every county | crane | 1 0 | 35 8 4 |  |  |  | fac .08 | Not only around Budapest: also in Nyíregyháza, Salgótarján and Pécs.
+battery | Battery factories | battery | 0 1 | 55 12 9 | county | family |  | fac .20; like -2 | Half of Europe's cars could drive with our batteries. The neighbours of the plants ask about the water.
+family | Small family firms | shop | 1 1 | 45 7 3 | county | battery |  | tax .06; like 3; room .15 | A bakery, a workshop, a vineyard. Many small things add up.
+paks | New reactors in Paks | reactor | 2 1 | 70 20 8 | county |  |  | pow .35 | The largest building site in the country, right beside the Danube.
+cars | Cars from Győr and Kecskemét | car | 0 2 | 50 12 5 | battery/family |  |  | fac .10; work .02 | Engines, doors, whole cars: every minute one rolls out of a hall.
+clean | Clean rooms on the plain | wafer | 1 2 | 60 15 6 | battery/family,paks |  |  | chips .15 | Where maize used to grow, people in white suits now make chips.
+sun | Sunshine for sale | solar | 2 2 | 40 8 2 | paks |  |  | pow .15; like 2 | The Great Plain has more hours of sun than it has shade.
+belgrade | The railway to Belgrade | train | 2 3 | 50 12 5 | sun |  |  | build -.12; rel 14 Serbia | From one capital to the other in less than three hours.
+cube | The country of inventors | cube | 1 4 | 60 14 6 | cars/clean,belgrade |  |  | work .06; chips .06 | The ballpoint pen, the hologram, the cube with six colours. What comes next?
+dog | The big dog of Debrecen | servers | 0 4 | 60 18 4 | cars/clean |  |  | data .05; learn .10; like 1 | Our supercomputer in Debrecen is named after a very shaggy dog. The new one is ten times as large, and just as calm.
+= People | 3 | 4
+doctors | Doctors who stay | hospital | 3.5 0 | 40 10 0 |  |  |  | like 4; serv .05 | Too many of them work in Vienna. Better pay brings some of them home.
+teachers | Teachers deserve more | books | 3 1 | 45 9 1 | doctors |  |  | like 3; work .02 | The best investment has chalk on its hands.
+homes | Homes for young families | pram | 4 1 | 45 10 2 | doctors |  |  | like 3; men .08 | A first flat should not be a dream for people over forty.
+baths | The baths of Budapest | bath | 3 2 | 40 6 2 | teachers |  |  | tax .04; like 2 | Visitors come for a weekend and stay in the warm water for a week.
+balaton | A summer at the Balaton | lake | 4 2 | 35 7 0 | homes |  |  | mood 14 | Lángos, sailing boats and trains that run late into the night.
+proud | One thousand years | parliament | 3.5 3 | 50 8 3 | baths/balaton |  |  | like 4; men .10 | It has been a long history, and it is not over yet.
+= Army | 5 | 6
+honved | A new home army | helmet | 5.5 0 | 35 7 5 |  |  |  | arms .40; train -.10 | New uniforms are the easy part. Now comes the rest.
+zala | Armour from Zalaegerszeg | tank | 5 1 | 50 12 6 | honved |  |  | plants .12; troops1 .20 | The plant is already there. Now it works at night as well.
+puszta | Drones over the puszta | drone | 6 1 | 45 9 5 | honved |  |  | fire .10; troops4 .20 | The land is flat and the view is good.
+hussar | The spirit of the hussars | sabres | 5 2 | 45 7 7 | zala/puszta | castle |  | atk .08; train -.10 | Fast, brave, and gone before anybody has loaded.
+castle | The walls of Eger | castle | 6 2 | 45 8 5 | zala/puszta | hussar |  | def .09; forts foe | In 1552 two thousand people held a castle against an army. That is still a good lesson.
+reserve | Reserves in every town | soldiers | 5.5 3 | 45 7 7 | hussar/castle |  |  | men .25; wage -.05 | One weekend a month, and the firm next door knows about it.
+= Between east and west | 7 | 8
+middle | A country in the middle | compass | 7.5 0 | 35 5 3 |  |  |  | rel 8 neighbours; calm 4 | Seven neighbours, and a border with each of them.
+four | The four of Visegrád | flags | 7 1 | 45 6 4 | middle |  |  | rel 14 Poland,Czechia,Slovakia; tax .02 | Three kings met here in 1335 and agreed about trade. It worked.
+danube | Friends along the Danube | links | 8 1 | 45 6 4 | middle |  |  | rel 14 Austria,Serbia,Croatia,Romania | The river does not stop at any border.
+west | Firmly in the west | shield | 7 2 | 45 5 7 | four/danube | east |  | rel 15 Germany,France,Poland,United States; rel -15 Russia; def .04 | We decide where we belong, and we say it out loud.
+east | Open to the east | treaty | 8 2 | 45 5 7 | four/danube | west |  | rel 16 Russia,China,Kazakhstan; rel -8 Ukraine,Poland; oil .30 | Cheap oil, new customers and some questions from our allies.
+bridge | A bridge to Vienna | bridge | 7 3 | 50 7 5 | west |  |  | ally Austria; rel 20 Ukraine | They were one country once. This time two friends are enough.
+silk | The end of the silk road | road | 8 3 | 50 8 5 | east |  |  | tax .07; fac .08 | Trains from Xi'an arrive in Záhony every morning.
+heart | The heart of Europe | stars | 7.5 4 | 60 12 6 | bridge/silk |  |  | rel 12 neighbours; like 4; tax .03 | Everybody who crosses the continent comes through here, and most of them stop to eat.
+
+[Germany]
+= Industry | 0 | 3
+repair | Repair the country | crane | 1.5 0 | 40 10 3 |  |  |  | build -.15; fac .03 | Four thousand bridges are waiting. We start with the worst ones.
+cars | Electric cars from Wolfsburg | car | 0 1 | 50 11 6 | repair |  |  | fac .07; work .02 | We built the first car. The next one is quieter.
+steel | Green steel from the Ruhr | steel | 1 1 | 55 12 5 | repair |  |  | metal .15; like 1 | Steel without coal. It is expensive today and normal tomorrow.
+wind | Wind from the North Sea | wind | 2 1 | 50 13 3 | repair | atom |  | pow .20; like 2 | Turbines as tall as the Cologne cathedral, two hours from the coast.
+atom | Start the reactors again | reactor | 3 1 | 50 9 12 | repair | wind |  | pow .28 | They were switched off in 2023. Half the country says yes, the other half says no.
+dresden | Chips from Dresden | chip | 0 2 | 60 15 5 | cars |  |  | chips .15 | The valley of the Elbe already makes every third chip in Europe.
+trains | Trains on time | train | 1 2 | 50 12 1 | steel |  |  | like 5; build -.08 | This may be the hardest focus of all.
+brake | Keep the debt brake | piggy | 2 2 | 35 1 6 | wind/atom | fund |  | tax .06; serv -.05; like -3 | A state should not spend what it does not have.
+fund | A fund for the future | coins | 3 2 | 45 18 4 | wind/atom | brake |  | fac .10; like 2; tax -.02 | Money is cheap, bridges are not. We borrow now and build now.
+small | The quiet world champions | gears | 1 3 | 60 12 5 | dresden/trains,brake/fund |  |  | work .06; tax .03 | Nobody knows their names, but every machine on earth has a part from them.
+nsea | Computers in the sea wind | hall | 1.5 4 | 60 18 5 | small/fund,wind |  |  | data .025; pow .06; learn .05 | The turbines turn at night as well, and the halls on the coast never sleep.
+= People | 4 | 5
+sixteen | Sixteen states, one country | parliament | 4.5 0 | 35 7 0 |  |  |  | mood 8; like 2 | Hamburg and Bavaria agree on something. It gets into the evening news.
+homes | A million new homes | houses | 4 1 | 50 13 1 | sixteen |  |  | like 5 | Less paper, more cranes.
+hands | Skilled hands from abroad | suitcase | 5 1 | 45 6 7 | sixteen |  |  | work .04; men .06 | Two million jobs are free, and someone has to learn a very long language.
+digital | The office without a fax | laptop | 4.5 2 | 45 9 1 | homes/hands |  |  | serv -.08; like 3 | The last fax machine goes to a museum.
+= Army | 6 | 7
+turn | A turning point | plan | 6.5 0 | 40 12 6 |  |  |  | arms .40; plants .08 | One hundred billion were not enough. The army gets what it needs.
+serve | Military service again | soldiers | 6 1 | 45 6 12 | turn | career |  | men .30; wage -.10 | One year for the country. Not everybody is happy to get the letter.
+career | Soldiers by profession | medal | 7 1 | 45 12 4 | turn | serve |  | atk .05; def .05; wage .05 | Only people who want to be there, trained for years.
+leopard | New Leopards | tank | 6 2 | 55 13 6 | serve/career |  |  | troops2 .20; atk .04 | The line in Munich runs day and night.
+shield | A shield over Europe | shield | 7 2 | 50 12 4 | serve/career |  |  | def .06; rel 6 allies | Many countries, one roof.
+lithuania | The brigade in Lithuania | truck | 6.5 3 | 40 7 5 | leopard/shield |  |  | rel 15 Lithuania,Latvia,Estonia,Poland; train -.10; fire .06 | Five thousand soldiers live there now, with their families.
+= Europe and the world | 8 | 9
+engine | The engine of Europe | stars | 8.5 0 | 35 6 3 |  |  |  | rel 8 neighbours; tax .02 | When it runs well, everybody around it moves too.
+paris | Paris and Berlin | treaty | 8 1 | 40 5 3 | engine |  |  | rel 18 France; plants .04 | Two old enemies decided to become friends. It was the best idea they ever had.
+warsaw | Warsaw and Berlin | links | 9 1 | 40 5 3 | engine |  |  | rel 18 Poland,Czechia; def .02 | A friendship that needs more work, and is worth it.
+own | A European army | flags | 8 2 | 55 12 8 | paris/warsaw | atlantic |  | plants .12; rel 12 France,Italy,Spain,Poland,Netherlands; rel -10 United States | One tank instead of seventeen different ones.
+atlantic | Over the Atlantic | plane | 9 2 | 45 7 5 | paris/warsaw | own |  | rel 20 United States,Canada,United Kingdom; fire .08 | Old friends are the best friends, even when they are difficult.
+kyiv | Stand by Kyiv | crates | 8 3 | 45 10 6 | own/atlantic | talk |  | rel 25 Ukraine; rel -12 Russia; give 3 Ukraine | What is decided there is decided for all of us.
+talk | Talk to Moscow | phone | 9 3 | 45 4 9 | own/atlantic | kyiv |  | rel 25 Russia; rel -12 Poland,Ukraine; oil .12 | Somebody has to keep the telephone line open.
+whole | A whole continent | globe | 8.5 4 | 60 12 6 | kyiv/talk |  |  | tax .05; like 4; rel 10 allies | From Lisbon to Tallinn without showing a passport once.
+
+[United States]
+= Economy | 0 | 3
+made | Made here again | factory | 1.5 0 | 40 9 4 |  |  |  | fac .05 | It says so on the back of the box, and this time it is true.
+rust | The rust belt works again | steel | 0 1 | 50 12 3 | made |  |  | fac .06; metal .15 | Detroit, Pittsburgh, Cleveland: the lights in the halls are on.
+arizona | Chips from Arizona | wafer | 1 1 | 60 15 5 | made |  |  | chips .18 | The desert is dry and clean, and chips like that.
+texas | Oil from Texas | oil | 2 1 | 40 6 6 | made | sunny |  | oil .30; tax .03 | There is still a lot of it, and the world is still buying.
+sunny | Sun and wind | solar | 3 1 | 50 12 4 | made | texas |  | pow .20; like 2 | Texas has a lot of sky too.
+roads | Bridges and highways | bridge | 0 2 | 50 13 1 | rust |  |  | build -.18; like 2 | Drive across the whole country without one single hole in the road.
+valley | The valley of ideas | bulb | 1 2 | 55 12 4 | arizona |  |  | work .05; chips .06 | Two people, a garage and a very large bank account.
+dollar | The money of the world | coins | 2.5 2 | 45 5 5 | texas/sunny |  |  | tax .06 | Everybody pays with it, so everybody needs it.
+moon | The next great project | rocket | 1.5 3 | 70 20 5 | valley,dollar |  |  | work .05; like 4 | We have been to the Moon. The country wants to dream of something that big again.
+towns2 | Halls as large as towns | servers | 1.5 4 | 60 20 6 | moon |  |  | data .02; learn .08 | From the air it looks like a town. Nobody lives there, and it uses more power than one.
+= People | 4 | 5
+porch | From coast to coast | road | 4.5 0 | 35 7 0 |  |  |  | mood 10 | Three hundred and forty million people, and all of them have an opinion.
+doctors | Doctors for everyone | hospital | 4 1 | 55 14 6 | porch | cuts |  | like 8; serv .08 | Nobody should lose a house because of a broken leg.
+cuts | Lower taxes for all | piggy | 5 1 | 40 4 4 | porch | doctors |  | tax -.04; like 5; work .03 | People know best what to do with their own money.
+towns | Small towns, big hearts | houses | 4.5 2 | 45 9 1 | doctors/cuts |  |  | like 4; men .10 | A new school, a new clinic, and the diner is open again.
+= Army | 6 | 7
+second | Second to none | medal | 6.5 0 | 40 9 6 |  |  |  | arms .10; train -.10 | The largest army budget on earth, and now somebody checks the bills.
+bases | Bases around the world | globe | 6 1 | 50 13 7 | second | few |  | atk .05; rel 5 allies; fear 3 | Seven hundred and fifty of them. The sun never sets on all of them at once.
+few | Bring them home | suitcase | 7 1 | 40 3 2 | second | bases |  | wage -.20; like 5; def .04 | Some of them have not slept in their own bed for years.
+arsenal | The arsenal | crates | 6 2 | 50 12 5 | bases/few |  |  | plants .15 | We send what our friends need, and we never run out.
+swarm | A thousand cheap drones | swarm | 7 2 | 50 11 4 | bases/few |  |  | fire .12; troops4 .08 | One for the price of a car, instead of one for the price of a town.
+joint | Everybody on one radio | radio | 6.5 3 | 55 11 5 | arsenal/swarm |  |  | atk .05; def .05 | Land, sea and air see the same picture at the same moment.
+= The world | 8 | 9
+leader | What do we owe the world? | table | 8.5 0 | 35 4 3 |  |  |  | calm 5; rel 5 allies | A question that comes back every four years.
+europe | Stand by Europe | stars | 8 1 | 45 7 5 | leader | self |  | rel 12 Germany,France,United Kingdom,Poland,Italy; give 3 Ukraine; rel -8 Russia | Two world wars taught us that the ocean is not wide enough.
+self | Our own house first | lantern | 9 1 | 40 3 4 | leader | europe |  | tax .05; like 4; rel -8 allies | Friends should pay for their own roof.
+near | Good neighbours | links | 8 2 | 40 5 3 | europe/self |  |  | rel 15 Canada,Mexico; tax .02 | The longest quiet border in the world should stay that way.
+pacific | Look to the Pacific | compass | 9 2 | 45 8 5 | europe/self |  |  | rel 12 Japan,South Korea,Australia,Philippines,India; guard Taiwan; rel -10 China | Half of everything we buy crosses this ocean.
+beijing | A deal with Beijing | treaty | 8 3 | 50 5 7 | near,pacific | rival |  | rel 28 China; tax .05 | Two large ships in one harbour should talk to each other.
+rival | The great race | chess | 9 3 | 50 9 7 | near,pacific | beijing |  | rel -15 China; plants .08; chips .08; fear 3 | Whoever builds faster decides the next hundred years.
+west | A free ocean | lighthouse | 8.5 4 | 60 11 5 | beijing/rival |  |  | like 4; calm 10; rel 8 allies | Ships of all flags, and nobody asks them where they are going.
+
+[China]
+= Economy | 0 | 3
+five | The next five years | crane | 1.5 0 | 40 9 3 |  |  |  | fac .05; build -.05 | The plan has four hundred pages, and somebody has read all of them.
+world | Cars for the whole world | car | 0 1 | 50 11 5 | five | inside |  | fac .08; tax .03; rel -5 Germany,United States,Japan | They are quiet, cheap and already on the ship.
+inside | Buy at home | shop | 1 1 | 50 9 2 | five | world |  | tax .05; like 4 | One billion four hundred million customers live right here.
+lith | Chips of our own | chip | 2 1 | 65 18 6 | five |  |  | chips .22 | If nobody sells us the machines, we build the machines.
+water | Rivers and deserts | dam | 3 1 | 55 14 5 | five |  |  | pow .22 | Dams in the mountains and glass panels up to the horizon.
+speed | Fast trains to everywhere | train | 0.5 2 | 50 12 2 | world/inside |  |  | build -.18; like 2 | Fifty thousand kilometres of track, and it keeps growing.
+earths | Rare earths | mine | 3 2 | 45 7 5 | water |  |  | metal .15; tax .03 | Every phone in the world has a little of our soil in it.
+robots | Factories without light | robot | 2 2 | 60 15 7 | lith |  |  | work .06; like -2 | Robots do not need lamps.
+lead | The workshop becomes the inventor | bulb | 1.5 3 | 70 17 5 | speed,robots |  |  | work .05; fac .05 | For thirty years we built what others thought of. Not any more.
+west | Data from the east, power from the west | servers | 1.5 4 | 60 18 4 | lead |  |  | data .02; pow .04; learn .05 | The cities ask the questions, and the desert works out the answers.
+= People | 4 | 5
+harmony | A good life for everybody | heart | 4.5 0 | 35 8 0 |  |  |  | mood 8; like 2 | Not only for the coast.
+young | Young families | pram | 4 1 | 50 11 1 | harmony |  |  | like 3; men .05 | Kindergartens, flats and more time at home.
+old | Care for the old | bench | 5 1 | 50 12 1 | harmony |  |  | like 4; serv .05 | Soon every third person will be older than sixty.
+centre | Everything from Beijing | parliament | 4 2 | 45 5 10 | young/old | local |  | build -.12; men .15; like -3 | One plan, one office, one signature.
+local | Let the provinces decide | houses | 5 2 | 45 5 3 | young/old | centre |  | like 5; work .03 | People in Sichuan know best what Sichuan needs.
+= Army | 6 | 7
+modern | A modern army | helmet | 6.5 0 | 40 9 5 |  |  |  | arms .12; train -.10 | Less marching, more exercises.
+fewer | Better, not more | medal | 6 1 | 45 10 5 | modern | mass |  | atk .06; def .05; wage .05 | Every soldier has a radio, and every radio works.
+mass | A very large army | soldiers | 7 1 | 45 8 8 | modern | fewer |  | men .25; troops0 .08; fear 3 | Nobody else can call up so many people.
+swarm | Swarms | swarm | 6 2 | 50 11 4 | fewer/mass |  |  | fire .14; troops4 .08 | Ten thousand lights in the night sky were only the practice.
+wall | A wall for today | greatwall | 7 2 | 50 10 3 | fewer/mass |  |  | forts foe; def .04 | The old one can be visited. This one cannot.
+arms | Arms from the north-east | crates | 6.5 3 | 50 12 5 | swarm/wall |  |  | plants .15; metal .05 | The old steel towns have work again.
+= The world | 8 | 9
+road | The belt and the road | road | 8.5 0 | 40 9 3 |  |  |  | rel 10 Pakistan,Kazakhstan,Laos,Mongolia,Myanmar,Sri Lanka,Ethiopia,Egypt | Harbours, bridges and railways in half of the world.
+himalaya | Quiet in the mountains | mountains | 8 1 | 45 5 6 | road |  |  | peace India; rel 10 Nepal,Bhutan | Two very large countries argue about snow.
+moscow | Friends in Moscow | links | 9 1 | 45 5 5 | road |  |  | rel 15 Russia; oil .10; rel -6 Germany,France,Poland | They have what we need, and we have what they need.
+talks | Talks with Taipei | phone | 8 2 | 50 6 8 | himalaya/moscow | strait |  | peace Taiwan; rel 14 United States,Japan,Taiwan; calm 8 | Ferries, students and tourists first. Everything else can wait.
+strait | Pressure on Taipei | chess | 9 2 | 50 11 8 | himalaya/moscow | talks |  | press Taiwan; atk .05; fear 8; rel -10 United States,Japan,Philippines | Exercises come closer every month, and the whole world is watching.
+trade | Trade instead of trouble | ship | 8 3 | 50 7 4 | talks |  |  | tax .07; rel 10 Germany,France,Japan,South Korea,Australia | Rich customers are quiet neighbours.
+islands | The islands in the south | island | 9 3 | 50 11 7 | strait |  |  | forts neighbours; troops4 .06; rel -8 Philippines,Vietnam; def .04 | A rock, some concrete, and suddenly there is an airfield.
+middle | The middle of the map | globe | 8.5 4 | 65 13 5 | trade/islands |  |  | like 4; tax .04; work .02 | On our maps we were always in the middle.
+
+[Russia]
+= Economy | 0 | 3
+ural | Factories behind the Urals | factory | 1.5 0 | 45 10 4 |  |  |  | fac .10; room .10 | Far away from every border. It has worked before.
+all | Everything for the front | gears | 0 1 | 45 5 12 | ural | bread | war | plants .20; tax -.03; like -4 | Tractor plants, watch makers, bakeries: all of them get new orders.
+bread | Bread before guns | wheat | 1 1 | 45 9 1 | ural | all |  | like 6; tax .04 | People have been patient for a long time.
+gas | Oil and gas to the east | oil | 2 1 | 50 9 4 | ural |  |  | oil .25; rel 10 China,India; tax .04 | New pipes for new customers.
+north | The way through the ice | ice | 3 1 | 55 12 4 | ural |  |  | tax .04; build -.10 | Every year the northern sea is open for longer.
+zelen | Chips from Zelenograd | chip | 0.5 2 | 60 16 5 | all/bread |  |  | chips .25 | Nobody sells us chips, so we learn to make them.
+siberia | Work for Siberia | mine | 2.5 2 | 50 12 3 | gas/north |  |  | fac .08; metal .15; like 2 | A country with eleven time zones should use all of them.
+after | A country after oil | sprout | 1.5 3 | 65 16 6 | zelen,siberia |  |  | work .08; like 2 | One day the wells are empty. It is better to be early.
+cold | Computers in the cold | hall | 1.5 4 | 60 18 5 | after |  |  | data .04; pow .05; learn .05 | In Siberia you only have to open a window to cool them.
+= People | 4 | 5
+village | A road to every village | road | 4.5 0 | 40 9 0 |  |  |  | like 4; mood 5 | In spring half of them can only be reached by tractor.
+order | Order first | street | 4 1 | 40 4 10 | village | air |  | men .20; wage -.10; like -3 | Fewer questions, quicker answers.
+air | Fresh air | newspaper | 5 1 | 40 4 2 | village | order |  | like 7; work .03 | Newspapers that people actually want to read.
+minds | Bring the engineers home | laptop | 4.5 2 | 50 11 3 | order/air |  |  | work .04; like 2 | Many of the best left. Some would come back if they could.
+= Army | 6 | 7
+lessons | Lessons from the front | plan | 6.5 0 | 35 6 5 |  |  |  | train -.15; def .02 | What went wrong is written down, and this time it is read as well.
+deep | Deep operations | tank | 6 1 | 50 10 7 | lessons | depth |  | atk .08; troops2 .05 | Break through in one place and do not stop to look back.
+depth | Defence in depth | fort | 7 1 | 45 8 4 | lessons | deep |  | def .08; forts foe | One line, then another one, then another one.
+cheap | Drones by the million | drone | 6 2 | 45 9 4 | deep/depth |  |  | fire .12; troops4 .10 | They are built in schools, garages and old shopping centres.
+guns | The god of war | gun | 7 2 | 45 9 5 | deep/depth |  |  | fire .10; troops3 .06; arms .10 | That is what the old generals called artillery.
+reserve | The long breath | soldiers | 6.5 3 | 45 8 9 | cheap/guns |  |  | men .20; arms .20 | There is always one more train.
+= The world | 8 | 9
+friends | Friends who stay | links | 8.5 0 | 35 5 3 |  |  |  | rel 12 Belarus,Kazakhstan,Kyrgyzstan,Tajikistan,Armenia | Old ties need fresh coffee.
+fight | No step back | shield | 8 1 | 40 6 8 | friends | way | war Ukraine | mood 8; atk .04; men .10; fear 5 | The goal stays the goal, whatever it costs.
+way | A way out | dove | 9 1 | 45 4 6 | friends | fight | war Ukraine | talks Ukraine; calm 8; like 3 | Somewhere in a neutral hotel two people begin to talk.
+east | Turn to the east | compass | 8 2 | 45 6 4 | friends | again |  | ally China; rel 10 India,Vietnam,Mongolia; rel -8 Germany,France,United States | The sun rises there, and so do the sales.
+again | Neighbours again | treaty | 9 2 | 50 6 7 | friends | east | peace Ukraine | rel 30 Germany,France,Poland,Finland; rel 20 Ukraine; calm 15; like 2 | It will take a generation. Somebody has to begin.
+steppe | One market from Minsk to Almaty | train | 8 3 | 45 7 4 | east |  |  | rel 10 Belarus,Kazakhstan,Uzbekistan,Kyrgyzstan; tax .05 | Trucks cross four borders and stop at none of them.
+gasagain | Pipes to the west | pipes | 9 3 | 45 7 5 | again |  |  | tax .08; rel 10 Germany,Austria,Hungary,Slovakia | The pipes are still there. Somebody only has to open the valve.
+great | A country at peace with its size | globe | 8.5 4 | 60 12 6 | steppe/gasagain |  |  | like 5; calm 12; tax .03 | Large enough already.
+
+[Ukraine]
+= Economy | 0 | 2
+light | Keep the lights on | pylon | 1 0 | 35 8 0 |  |  |  | pow .20; mood 5 | Every night something breaks, and every morning it works again.
+deep | Factories under the ground | cellar | 0 1 | 45 10 4 | light |  |  | fac .15; plants .06 | Metro tunnels, old mines and wine cellars: everything with a roof of earth.
+grain | Grain for the world | wheat | 1 1 | 40 6 1 | light |  |  | tax .10; rel 6 Egypt,Turkey,Indonesia,Kenya | Black earth, blue sky, and ships that leave Odesa again.
+steel | Steel from Kryvyi Rih | steel | 2 1 | 45 8 4 | light |  |  | metal .60 | The furnace has not gone out since the war began.
+code | A country of programmers | laptop | 0 2 | 50 9 2 | deep |  |  | work .05; chips .15 | Forms, taxes, passports: everything is already in the phone.
+cities | Rebuild the cities | crane | 1 2 | 60 14 0 | grain |  | peace | fac .30; like 6; room .30 | Kharkiv first. Then all the others.
+rails | The iron people | train | 2 2 | 45 8 2 | steel |  |  | build -.20; like 2 | The trains ran every single day.
+bloom | Black earth, green steel | sprout | 1 3 | 60 14 4 | code/cities/rails |  |  | fac .20; tax .05 | What was destroyed is not only repaired, but built better.
+think | A thousand clever ideas | desk | 1 4 | 60 14 4 | bloom |  |  | data .04; learn .10; drone .08 | Everybody who can write a program wrote one, and some of them were very good.
+= People | 3 | 4
+stay | We are here | lantern | 3.5 0 | 35 5 0 |  |  |  | mood 12 | A short video from a dark street, and the whole world saw it.
+metro | Schools in the metro | metro | 3 1 | 40 6 0 | stay |  |  | like 4 | Lessons go on, twenty metres below the street.
+return | A way home | suitcase | 4 1 | 50 9 1 | stay |  |  | like 3; men .10; work .02 | Six million people live abroad. Every open school brings a few of them back.
+every | Everybody has a part | heart | 3 2 | 40 4 10 | metro/return | rest |  | men .30; like -4 | Those who cannot fight build, drive, cook and sew.
+rest | Rest for the tired | coffee | 4 2 | 40 6 0 | metro/return | every |  | like 7; wage .05; def .03 | Some of them have been at the front since the first day.
+= Army | 5 | 6
+drones | An army of drones | drone | 5.5 0 | 40 8 3 |  |  |  | fire .14; troops4 .12 | Built on kitchen tables, tested the next day.
+teeth | Dragon's teeth | fort | 5 1 | 45 8 2 | drones |  |  | forts Russia; def .05 | Concrete, wire and ditches, line behind line.
+corps | From brigades to corps | helmet | 6 1 | 45 6 5 | drones |  |  | train -.15; atk .03; def .03 | Brigades that know each other fight better side by side.
+arm | A long arm | gun | 5 2 | 50 10 4 | teeth |  |  | fire .12; arms .10 | What stands far behind the front is no longer safe there.
+strike | A plan for the attack | plan | 6 2 | 50 10 7 | corps |  |  | atk .09; troops1 .06 | Quiet preparation, and then everything at once.
+steel2 | The strongest army in Europe | tank | 5.5 3 | 55 11 5 | arm/strike |  |  | atk .04; def .05; wage -.10 | It learned the hard way.
+= Friends | 7 | 8
+help | Friends who help | crates | 7.5 0 | 35 3 2 |  |  |  | aid 3; rel 6 Poland,Germany,United Kingdom,United States | Thank you is said often, and it is meant every time.
+built | Built together | gears | 7 1 | 45 6 3 | help |  |  | plants .12; aid 2; rel 8 Germany,Denmark,Netherlands | Their money, our engineers, one factory.
+europe | The way to Europe | stars | 8 1 | 50 6 2 | help |  |  | rel 12 Germany,France,Poland,Romania,Slovakia,Hungary; like 3 | Thirty-five chapters, and every one of them is work.
+back | Not one step back | shield | 7 2 | 40 4 8 | built/europe | hard | war Russia | def .07; mood 8 | This is our home, and we are staying in it.
+hard | A hard peace | treaty | 8 2 | 45 3 9 | built/europe | back | war Russia | talks Russia; aid 2 | Nobody will like it. The guns would be silent.
+baltic | From the Baltic to the Black Sea | links | 7 3 | 50 6 4 | built,europe |  | peace Russia | ally Poland; rel 12 Lithuania,Latvia,Estonia,Romania,Turkey | Those who have the same worries should stand together.
+guard | Never again | flags | 8 3 | 50 8 4 | built,europe |  | peace Russia | guard Moldova; def .05; forts Russia | The next one must never begin.
+free | A quiet morning | sun | 7.5 4 | 60 10 2 | baltic/guard |  |  | like 6; tax .06; calm 10 | Coffee on a balcony, and nothing in the sky but birds.
+
+[+]
+= Artificial intelligence | 0 | 1
+aiplan | A plan for AI | network | 0.5 0 | 35 6 3 |  |  |  | learn .10 | First somebody has to explain to the ministers what it is. Then to the others.
+aihall | Our own data center | hall | 0 1 | 70 30 4 | aiplan |  |  | data .025 | A hall without windows, twelve fans on the roof, and a hum you can hear in the next village.
+aiplug | Power for the machines | plug | 1 1 | 45 10 3 | aiplan |  |  | pow .12; chips .05 | One hall needs as much power as a town. The town would like to keep its own.
+aiopen | AI for everybody | laptop | 0 2 | 45 5 2 | aihall/aiplug | aikeep |  | learn .10; rel 8 neighbours; like 2 | What we find out, anybody may read. Others find our mistakes for us.
+aikeep | Behind closed doors | vault | 1 2 | 45 6 4 | aihall/aiplug | aiopen |  | learn .05; drone .08; plants .05 | The best ideas stay in a room with a very thick door.
+airule | Rules before speed | stopper | 0 3 | 45 5 1 | aiopen/aikeep | aifast |  | like 5; learn -.05; calm 4 | Every machine gets a red button, and somebody who is allowed to press it.
+aifast | As fast as we can | dial | 1 3 | 45 8 7 | aiopen/aikeep | airule |  | learn .20; like -4 | Whoever stops to think is overtaken by somebody who does not.
+aidesk | A helper at every desk | desk | 0 4 | 55 10 4 | airule/aifast |  |  | work .05 | It writes the letters, counts the hours and never drinks the coffee.
+aieyes | Drones that find their way | swarm | 1 4 | 55 11 5 | airule/aifast |  |  | drone .15; atk .02 | They no longer need a pilot, only a place to go.
+= Democratic | 2 | 2
+gdem | Free elections | ballot | 2 0 | 60 4 10 | | | party democratic 35 | gov democratic | Ballot boxes in every school, and in the evening nobody knows yet who has won.
+gask | Ask the people | crowd | 2 1 | 45 6 0 | | | gov democratic | mood 14; like 2 | One question, a simple yes or no, and a government that keeps to the answer.
+gpress | Newspapers without fear | newspaper | 2 2 | 40 6 3 | gask | | gov democratic | work .03; like 2; calm 4 | They write what goes wrong, every morning. It gets repaired sooner that way.
+glaw | One law for everybody | scales | 2 3 | 55 9 5 | gpress | | gov democratic | tax .05; calm 6 | A minister and a baker stand in front of the same judge.
+gclub | Friends of the vote | flags | 2 4 | 50 8 4 | glaw | | gov democratic | rel 10 same; aid 4 | Countries that count their votes also count on each other.
+= Communist | 3 | 3
+gcom | Red flags in the square | march | 3 0 | 60 4 10 | | | party communist 35 | gov communist | They came for the first of May and did not go home again.
+gown | The factories belong to everyone | gearwheat | 3 1 | 60 8 6 | | | gov communist | work .07; rel -10 rich | The people who work there decide what is made. The former owners do not like it.
+gplan | The great plan | crane | 3 2 | 55 14 4 | gown | | gov communist | build -.10; fac .06 | Every beam and every bolt has its place, five years ahead.
+gwork | A home and a job for all | houses | 3 3 | 50 13 0 | gplan | | gov communist | like 6; serv .05 | Nobody is left outside. It costs a lot, and it is worth it.
+gcomr | Comrades abroad | links | 3 4 | 45 7 4 | gwork | | gov communist | rel 18 same; arms .15 | Old songs, new contracts and a train full of crates.
+= Nationalist | 4 | 4
+gnat | A new national movement | torch | 4 0 | 60 4 10 | | | party nationalist 35 | gov nationalist | It began in a small hall with forty chairs. Today the square is not large enough.
+gfirst | Our country first | banner | 4 1 | 45 5 4 | | | gov nationalist | men .15; mood 6; rel -8 neighbours | Many more people join the army. The neighbours begin to count their own.
+gbuy | Buy what we make | shop | 4 2 | 50 7 5 | gfirst | | gov nationalist | fac .05; tax .04; rel -6 rich | Our bread, our shoes, our cars. The rest costs extra at the border.
+gmaps | The old maps | oldmap | 4 3 | 45 5 6 | gbuy | | gov nationalist | press foe; fear 6; like 3 | On the wall hangs a map from another century. It gets looked at a lot.
+gwatch | Everybody stands guard | shield | 4 4 | 50 8 4 | gmaps | | gov nationalist | def .06; train -.10 | Every village knows who goes where when the bell rings.
+= Royal | 5 | 5
+groy | The crown returns | crown | 5 0 | 60 5 8 | | | party royal 35 | gov royal | It lay in a museum for a long time. Now it is needed again.
+gday | A day for the crown | throne | 5 1 | 40 6 0 | | | gov royal | like 4; rel 12 same | Bells, horses and children with small flags. Other kingdoms send their best wishes.
+gwed | A royal wedding | rings | 5 2 | 40 9 0 | gday | | gov royal | mood 14; rel 8 neighbours | For one weekend nobody talks about politics.
+gguard | The royal guard | sabres | 5 3 | 50 9 4 | gwed | | gov royal | troops0 .06; def .03 | They look fine on parade, and they are even better in the field.
+gtreas | The royal treasury | coins | 5 4 | 55 5 4 | gguard | | gov royal | tax .07; calm 4 | What the family collected for centuries now works for the country.
+= Military | 6 | 6
+gmil | The generals take over | cap | 6 0 | 30 3 14 | | | party military 35 | gov military | Tanks at the bridges, marches on the radio, and a short speech at noon.
+ggen | The generals decide | medal | 6 1 | 40 5 5 | | | gov military | train -.12; atk .03; like -3 | Short meetings, clear orders. Not everybody likes the tone.
+gorder | Every factory has its orders | factory | 6 2 | 50 9 5 | ggen | | gov military | plants .14; work .02 | The list comes in the morning, the trucks come in the evening.
+gquiet | Quiet streets | street | 6 3 | 40 5 6 | gorder | | gov military | work .05; like -4 | After ten in the evening only the patrols are out.
+gschool | A school for officers | plan | 6 4 | 55 9 4 | gquiet | | gov military | atk .04; fire .06 | They study the lost battles more than the won ones.
