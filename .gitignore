@@ -1,5 +1,9 @@
-# your own games stay on your PC
+# your own games and settings stay on your PC
 saves/
-__pycache__/
+orbistellar_settings.json
+# the updater
+update_tmp/
+update_backup/
 *.bak
 *.tmp
+__pycache__/

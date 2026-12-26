@@ -1,0 +1,12 @@
+{
+  "game_file": "orbistellar.py",
+  "version_url": "https://raw.githubusercontent.com/nema20131011-cpu/Orbistellar/main/version.txt",
+  "game_url": "https://raw.githubusercontent.com/nema20131011-cpu/Orbistellar/main/orbistellar.py",
+  "required_marker": "TITLE = \"Orbistellar\"",
+  "min_size_bytes": 30000,
+  "packages": {
+    "pygame": "pygame-ce",
+    "numpy": "numpy",
+    "moderngl": "moderngl"
+  }
+}

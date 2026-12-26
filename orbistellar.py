@@ -3,7 +3,7 @@ Needs: pygame-ce, numpy, moderngl.   py -3 orbistellar.py            play
                                      py -3 orbistellar.py --selftest  check the map and the drawing
                                      py -3 orbistellar.py --shots DIR pictures without opening a window
 A world is a folder-less set of files in data/ (earth_map.npz, earth.json and four pictures), so other planets can be added beside Earth."""
-import array, base64, contextlib, gc, heapq, json, math, os, select, socket, struct, sys, threading, time, unicodedata, urllib.request, zlib
+import array, base64, contextlib, gc, hashlib, heapq, json, math, os, select, socket, struct, subprocess, sys, threading, time, unicodedata, urllib.request, zlib
 for _k in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"): os.environ.setdefault(_k, "1")      # all sums here are small: spread over many cores they only wait for each other, badly so when the computer is busy
 from datetime import datetime, timedelta
 try:
@@ -15,7 +15,7 @@ except ImportError as err:
     print("Install what it needs with:  py -3 -m pip install pygame-ce numpy moderngl")
     sys.exit(1)
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 TITLE = "Orbistellar"
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "data")
 SETTINGS = os.path.join(HERE, "orbistellar_settings.json"); SAVES = os.path.join(HERE, "saves")
@@ -54,6 +54,19 @@ def _update_checker_loop():
                 if latest and _parse_version(latest) > _parse_version(VERSION): UPDATE_STATE["latest"] = latest.lstrip("v")
         except Exception: pass
         time.sleep(60)
+def bring_new_launcher():                                  # folders from before 0.8.1 have a launcher that never hears about new files. The game fetches the new one, once
+    path = os.path.join(HERE, "launcher.py")
+    try:
+        with open(path, encoding="utf-8") as f:
+            if "--works" in f.read(): return False
+        base = _load_update_config()["version_url"].rsplit("/", 1)[0]
+        def get(name, most):
+            with urllib.request.urlopen(urllib.request.Request(f"{base}/{name}", headers={"User-Agent": "GameUpdateChecker"}), timeout=6) as r: return r.read(most)
+        size, sha = json.loads(get(f"files.json?{int(time.time())}", 5_000_000))["files"]["launcher.py"]; data = get(f"launcher.py?{sha[:16]}", size + 1)
+        if hashlib.sha256(data).hexdigest() != sha: return False
+        with open(path + ".tmp", "wb") as f: f.write(data)
+        os.replace(path + ".tmp", path); return True
+    except Exception: return False
 def start_update_checker(): threading.Thread(target=_update_checker_loop, daemon=True).start()
 
 # ---------------------------------------------------------------- small helpers
@@ -4064,6 +4077,7 @@ def save_settings(s):
     except OSError: pass
 
 def main():
+    if bring_new_launcher(): sys.exit(subprocess.call([sys.executable, os.path.join(HERE, "launcher.py"), "--check"], cwd=HERE))          # it completes the folder and starts the game again
     if sys.platform == "win32":
         import ctypes
         try: ctypes.windll.user32.SetProcessDPIAware()
