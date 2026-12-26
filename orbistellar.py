@@ -15,7 +15,7 @@ except ImportError as err:
     print("Install what it needs with:  py -3 -m pip install pygame-ce numpy moderngl")
     sys.exit(1)
 
-VERSION = "0.8.3"
+VERSION = "0.8.4"
 TITLE = "Orbistellar"
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "data")
 SETTINGS = os.path.join(HERE, "orbistellar_settings.json"); SAVES = os.path.join(HERE, "saves")
@@ -431,6 +431,7 @@ PACTS = ("United States,Canada,United Kingdom,France,Germany,Italy,Spain,Portuga
          "Russia,Belarus,Kazakhstan,Kyrgyzstan,Tajikistan", "Russia,North Korea", "China,North Korea", "United States,Japan", "United States,South Korea", "United States,Philippines", "Australia,New Zealand,United States", "Turkey,Azerbaijan", "Saudi Arabia,Pakistan", "France,Greece",
          "Saudi Arabia,United Arab Emirates,Kuwait,Qatar,Bahrain,Oman", "Mali,Niger,Burkina Faso", "United States,Taiwan")
 BLOCS = (("NATO", "United States", PACTS[0]), ("CSTO", "Russia", PACTS[1]), ("Gulf Alliance", "Saudi Arabia", PACTS[11]), ("Sahel Alliance", "Mali", PACTS[12]))          # alliances with a name: everybody helps everybody
+STORM, REPAIR = [int((datetime(*d, 12) - START).total_seconds() // 3600) for d in ((2029, 6, 1), (2030, 11, 30))], 150          # some day between these two a solar storm breaks power plants everywhere, and NATO falls apart; days until everything is repaired
 DUTY = (("Low", .05, 15), ("Normal", .12, 0), ("High", .20, -25))                       # what a puppet pays: share of its taxes, and what it does to its loyalty
 AT_WAR = (("Russia", "Ukraine"),); FRIENDS_SEND = {"Ukraine": 10.}                      # weapons that friends give Ukraine, counted in factories
 
@@ -540,7 +541,7 @@ class Sim:
     """Everything that happens as time goes by. hour() moves and fights; every 24th hour day() runs the economy."""
     F = dict(owner=np.int32, kind=np.int32, loc=np.int32, nxt=np.int32, prog=np.float32, need=np.float32, str=np.float32, ready=np.float32, dug=np.float32, sup=np.float32, job=np.int32, back=bool, alive=bool, num=np.int32, foe=np.int32, fought=np.int32, army=np.int32)
     def __init__(self, w, seed=1):
-        self.w = w; n, C = w.n, len(w.countries); self.C, self.t = C, 0; self.human = np.zeros(C, bool); self.seats = [Seat()]; self.at = self.seats[0]; self.rng = np.random.default_rng(seed); self.id = {c["name"]: i for i, c in enumerate(w.countries)}; tags = {c["tag"]: i for i, c in enumerate(w.countries)}
+        self.w = w; n, C = w.n, len(w.countries); self.C, self.t = C, 0; self.human = np.zeros(C, bool); self.dark = np.zeros(C); self.quick = set(); self.storm = dict(fell=0); self.going = []; self.seats = [Seat()]; self.at = self.seats[0]; self.rng = np.random.default_rng(seed); self.id = {c["name"]: i for i, c in enumerate(w.countries)}; tags = {c["tag"]: i for i, c in enumerate(w.countries)}
         a, b = w.near[:, 0].astype(np.int64), w.near[:, 1].astype(np.int64); k = (w.kind[a] != 2) & (w.kind[b] != 2) & (a > 0); a, b = a[k], b[k]; A, B = np.concatenate([a, b]), np.concatenate([b, a]); o = np.argsort(A, kind="stable"); A, B = A[o], B[o]
         self.vec = unit(w.lat.astype(float), w.lon.astype(float)); km = np.arccos(np.clip((self.vec[A] * self.vec[B]).sum(1), -1, 1)) * w.radius; self.cut = np.searchsorted(A, np.arange(n + 1)); self.B, self.km = B, np.maximum(km, 15.); bl, kl, cl = B.tolist(), self.km.tolist(), self.cut.tolist()
         self.adj = [list(zip(bl[cl[i]:cl[i + 1]], kl[cl[i]:cl[i + 1]])) for i in range(n)]; land = (w.kind[A] == 1) & (w.kind[B] == 1); self.ea, self.eb, self.ek = A[land], B[land], self.km[land]; self.seam = w.seam(self.ea, self.eb); self.armies, self.placed, self.shared, self.stamp = [], {}, {}, 0; self.owns = (None, None); self.coast = np.zeros(n, bool); m = (w.kind[A] == 1) & (w.kind[B] == 0); self.coast[A[m]] = True
@@ -579,7 +580,7 @@ class Sim:
         self.friendly()
         H = w.holder; m = self.war[H[self.ea], H[self.eb]]; line = np.unique(self.ea[m]); self.fort[line] = 4; k = np.isin(self.ea, line) & (H[self.ea] == H[self.eb]); second = np.setdiff1d(self.eb[k], line); self.fort[second] = 3
         for c in range(1, C): self.muster(c, men[c], spend[c])
-        self.norm = np.bincount(self.u["owner"][:self.n], minlength=C) / np.maximum(self.people, 1); self.recount(); self.calibrate(); self.start_politics(); self.start_race()
+        self.norm = np.bincount(self.u["owner"][:self.n], minlength=C) / np.maximum(self.people, 1); self.recount(); self.calibrate(); self.start_politics(); self.start_race(); self.plan_storm(np.random.default_rng([seed, 2029]))
     # ---- the players. Whatever is asked about "you" is about the seat self.at, and sit() changes it for a moment
     @property
     def me(self): return self.at.c
@@ -636,7 +637,7 @@ class Sim:
     def held(self, c): return np.flatnonzero(self.w.holder[1:self.w.land + 1] == c) + 1
     # ---- economy
     def recount(self):                                     # industry follows the land: whoever holds it uses it, but foreign land works badly
-        w = self.w; L = slice(1, w.land + 1); s, h = w.state[L], w.holder[L]; k = np.where(w.owner[L] == h, 1., OCCUPIED) / self.nprov[s]; T = [np.bincount(h, self.S[s, i] * k, self.C) for i in range(6)]; self.Fac, self.Pow, self.Out, self.Dat = T[0], T[1] * FULL, np.stack(T[2:5], 1), T[5]
+        w = self.w; L = slice(1, w.land + 1); s, h = w.state[L], w.holder[L]; k = np.where(w.owner[L] == h, 1., OCCUPIED) / self.nprov[s]; T = [np.bincount(h, self.S[s, i] * k, self.C) for i in range(6)]; self.Fac, self.Pow, self.Out, self.Dat = T[0], T[1] * FULL * (1 - self.dark), np.stack(T[2:5], 1), T[5]
         for x in (self.Fac, self.Pow, self.Out, self.Dat): x[0] = 0
         self.seen = w.version
     def market(self):
@@ -649,6 +650,25 @@ class Sim:
     def limit(self): return 30 * (self.Fac * TAX + self.gdp * .01) + 200          # how deep a country can go into debt
     def calibrate(self):                                   # on the first day everybody can pay their bills
         self.market(); f = self.need.sum(0) * 1.06 / self.Out.sum(0); self.S[:, 2:5] *= f; self.recount(); self.market(); net = self.tax - self.services - self.wages + self.trade; self.other = np.maximum(0, self.tax * .12 + 1 - net); self.money = self.tax * 40 + 300; self.money[0] = 0; self.bill = net + self.other
+    def work(self, only=0):                                # one day on all building sites and training grounds, or the things of one country where everything is ready at once
+        for q in self.projects[:]:
+            c, s, kind, left, prov = q
+            if only and c != only: continue
+            if (self.w.holder[prov] if prov else self.main_holder(s)) != c: self.projects.remove(q); continue
+            q[3] = 0 if c in self.quick else q[3] - 1
+            if q[3] <= 0:
+                self.projects.remove(q)
+                if kind == 5: self.fort[prov] = min(4, self.fort[prov] + 1)
+                else: self.S[s, 5 if kind == HALL else kind] += 1 if kind < 2 else GIVES[kind]; self.seen = -1
+                self.to(c, f"{BUILD[kind][0]} finished in {self.w.place(prov) or self.w.states[s][0] if prov else self.w.states[s][0]}", prov or self.main_town(s), True)
+        for q in self.queue[:]:
+            if only and q[0] != only: continue
+            q[2] = 0 if q[0] in self.quick else q[2] - 1
+            if q[2] <= 0:
+                self.queue.remove(q); p = self.gather(q[0])
+                if p and not self.human[q[0]]: k = self.held(q[0]); v = self.worth[k] ** .5; p = int(self.rng.choice(k, p=v / v.sum()))
+                if p: self.welcome(self.add(q[0], q[1], p, 1., .6), True)
+        if only and self.seen < 0: self.recount()
     def day(self):
         if self.seen != self.w.version: self.recount()
         C = self.C; self.share += np.clip(self.goal - self.share, -.01, .01); self.market(); debt = np.maximum(0, -self.money) * .0005; self.interest = debt; self.ad_bill(); self.bill = self.tax - self.services - self.wages + self.trade + self.other - debt + self.war_payments() - self.advert; self.money += self.bill
@@ -661,21 +681,7 @@ class Sim:
             f = np.minimum(r[:, 4], np.where(NEED[:, None, :4] > 0, r[None, :, :4], 1.).min(2)).T if False else np.stack([np.minimum(r[:, 4], np.where(NEED[j, :4] > 0, r[:, :4], 1.).min(1)) for j in range(5)], 1); add = want * f[o, kd]; u["str"][k] += add
             for j in range(4): self.stock[:, j] -= np.bincount(o, add * NEED[kd, j], C)
             self.pool -= np.bincount(o, add * MEN[kd], C); np.maximum(self.stock, 0, out=self.stock); np.maximum(self.pool, 0, out=self.pool)
-        for q in self.projects[:]:
-            c, s, kind, left, prov = q
-            if (self.w.holder[prov] if prov else self.main_holder(s)) != c: self.projects.remove(q); continue
-            q[3] -= 1
-            if q[3] <= 0:
-                self.projects.remove(q)
-                if kind == 5: self.fort[prov] = min(4, self.fort[prov] + 1)
-                else: self.S[s, 5 if kind == HALL else kind] += 1 if kind < 2 else GIVES[kind]; self.seen = -1
-                self.to(c, f"{BUILD[kind][0]} finished in {self.w.place(prov) or self.w.states[s][0] if prov else self.w.states[s][0]}", prov or self.main_town(s), True)
-        for q in self.queue[:]:
-            q[2] -= 1
-            if q[2] <= 0:
-                self.queue.remove(q); p = self.gather(q[0])
-                if p and not self.human[q[0]]: k = self.held(q[0]); v = self.worth[k] ** .5; p = int(self.rng.choice(k, p=v / v.sum()))
-                if p: self.welcome(self.add(q[0], q[1], p, 1., .6), True)
+        self.work()
         for a in self.each():                              # the diplomats of the players at work
             for q in self.missions[:]:
                 b = q[0]; q[1] -= 1; self.befriend(a, b, .25, .3)
@@ -714,7 +720,7 @@ class Sim:
         return None
     def build(self, c, kind, prov):
         why = self.why_not_build(c, kind, prov)
-        if why is None: self.money[c] -= BUILD[kind][1]; self.projects.append([c, int(self.w.state[prov]), kind, self.build_days(c, kind), int(prov) if kind == 5 else 0])
+        if why is None: self.money[c] -= BUILD[kind][1]; self.projects.append([c, int(self.w.state[prov]), kind, self.build_days(c, kind), int(prov) if kind == 5 else 0]); c in self.quick and self.work(c)
         return why
     def cancel(self, q):
         if q in self.projects: self.projects.remove(q); self.money[q[0]] += BUILD[q[2]][1] * .5
@@ -726,7 +732,7 @@ class Sim:
         return None
     def train(self, c, kind):
         why = self.why_not_train(c, kind)
-        if why is None: self.pool[c] -= MEN[kind]; self.stock[c] -= NEED[kind]; self.queue.append([c, kind, self.train_days(c, kind)])
+        if why is None: self.pool[c] -= MEN[kind]; self.stock[c] -= NEED[kind]; self.queue.append([c, kind, self.train_days(c, kind)]); c in self.quick and self.work(c)
         return why
     def disband(self, ids):
         u = self.u
@@ -834,6 +840,9 @@ class Sim:
             while self.todo and time.perf_counter() < stop:
                 i = next(iter(self.todo)); to = self.todo.pop(i)
                 if u["alive"][i] and w.holder[to] > 0 and self.may[u["owner"][i], w.holder[to]]: self.order(i, to, safe=True)
+        if self.going:
+            stop = time.perf_counter() + .0015
+            while self.going and time.perf_counter() < stop: self.go_home(self.going.pop())
         for c in self.watch.get(self.t % 48, ()): self.command(c)
         for q in self.seats:
             for a in q.armies[:]:
@@ -851,6 +860,7 @@ class Sim:
         elif k == 13: self.votes()
         elif k == 15: self.give_ups()
         elif k == 16: self.leash()
+        elif k == 17: self.storm_day()
         elif k == 18 and self.t // 24 % 5 == 4: self.politics()
     def battle(self, A, own, kind, loc, nxt, S, Rd, mv):
         u, w, n = self.u, self.w, w_n = self.u, self.w, self.w.n; back = u["back"][A]; top = np.zeros(n, np.int32); front = ~back; top[loc[front]] = own[front]; att = np.flatnonzero(mv & ~back); att = att[self.war[own[att], top[nxt[att]]]]; self.pressed[:] = False
@@ -886,7 +896,7 @@ class Sim:
         return [c for c in j if L[c] != a]
     def declare(self, a, b):
         if self.lord[b] == a or self.lord[a] == b: self.set_free(b if self.lord[b] == a else a, True)
-        j = self.joiners(a, b); mine = [a] + [p for p in self.puppets(a) if not self.busy[p]]; cost = (18 + 14 * (self.truce.get(self.pair(a, b), -1) > self.t) + 14 * bool(self.pact[a, b])) * (.5 if self.fear[b] > 40 or self.cause.get((a, b), -1) > self.t else 1); self.fear[a] = min(100, self.fear[a] + cost)
+        j = self.joiners(a, b); mine = [a] + [p for p in self.puppets(a) if not self.busy[p]]; cost = (18 + 14 * (self.truce.get(self.pair(a, b), -1) > self.t) + 14 * bool(self.pact[a, b])) * (.5 if self.fear[b] > 40 or self.cause.get((a, b), -1) > self.t else 1) * self.shrug(); self.fear[a] = min(100, self.fear[a] + cost)
         if self.gov[a] == 0 and self.cause.get((a, b), -1) <= self.t: self.support[a] = max(0, self.support[a] - 6)          # nobody asked the people
         for me in sorted((c for c in j if self.human[c]), key=lambda c: self.lord[c] > 0):
             if me in j and (self.lord[b] == me or self.lord[me] in [b] + j): self.ask(me, "follow", who=b if self.lord[b] == me else int(self.lord[me]), foe=a, own=bool(self.lord[b] == me))
@@ -987,7 +997,7 @@ class Sim:
             got.add(k); left -= v[k]
         return got
     def distrust(self, f, c, states, pay=False, alone=False, began=True, puppet=False):       # what the world thinks of such a peace
-        size = min(1.7, max(.45, (self.people[c] / 2e7) ** .4)); return ((6 + 40 * self.share_of(c, states)) * size * bool(len(states)) + 4 * pay + 5 * alone + 15 * size * puppet) * (1. if began else .4)
+        size = min(1.7, max(.45, (self.people[c] / 2e7) ** .4)); return ((6 + 40 * self.share_of(c, states)) * size * bool(len(states)) + 4 * pay + 5 * alone + 15 * size * puppet) * (1. if began else .4) * self.shrug()
     def preview(self):                                     # the map shows what the peace would look like
         q = self.talk; c = q["loser"]; w = self.w; k = self.land_of(c, q["mine"]); new = np.where(np.isin(w.state[k], q["keep"]), self.me, c); d = k[w.holder[k] != new]; self.hand(d, w.owner[d], new[w.holder[k] != new])
     def finish_talk(self):
@@ -1089,15 +1099,16 @@ class Sim:
         me, lead = self.me, b["lead"]; you = c == me; n, is_ = ("You", "are") if you else (self.name(c), "is"); o = self.bloc(c); r = self.rel[c]
         if self.lord[c]: return f"{n} {is_} a puppet of {self.name(self.lord[c])}. Only they decide about alliances"
         if o: return f"{n} {is_} already in {o['name']}"
+        if self.shut_out(c, b): return f"{n} {is_} shut out of {b['name']}"
         if self.busy[c]: return f"{n} {is_} at war. Nobody signs an alliance now"
         if self.busy[lead]: return f"{'You are' if lead == me else self.name(lead) + ' is'} at war. Nobody signs an alliance now"
         if self.fear[c] > 40 or self.human[lead] and self.fear[lead] > 40: return "Your wars frighten them" if me in (c, lead) else f"{n} started too many wars"
         both = self.human[c] and self.human[lead]; x = min((m for m in b["who"] if not (both and self.human[m])), key=lambda m: r[m], default=0)
         if x and r[x] < -45: return f"{self.name(x)} would never agree"
         if both: return None                               # players settle the rest among themselves
-        if r[lead] < 48: return f"Relations with {n if lead == me else self.name(lead)} must be 48, now they are {r[lead]:.0f}".replace("-", "−")
+        if r[lead] < self.enough(): return f"Relations with {n if lead == me else self.name(lead)} must be {self.enough()}, now they are {r[lead]:.0f}".replace("-", "−")
         v = float(r[b["who"]].mean())
-        if v < 15: return f"The members do not know {'you' if you else 'them'} well enough: on average {v:.0f}, 15 is needed".replace("-", "−")
+        if v < (few := 5 if self.storm["fell"] else 15): return f"The members do not know {'you' if you else 'them'} well enough: on average {v:.0f}, {few} is needed".replace("-", "−")
         if self.human[lead] and self.P[lead] < .08 * self.P[c]: return "Your army is too small to help them"
     def enter(self, c, b):
         w = [m for m in b["who"] if m != c]; self.pact[c, w] = self.pact[w, c] = True; self.guard[c, w] = self.guard[w, c] = False; [self.befriend(c, m, 6, 5) for m in w]; b["who"].append(int(c)) if c not in b["who"] else None; self.friendly(); self.say(f"{self.name(c)} joins {b['name']}", self.seat[c], {m: True for m in b["who"]})
@@ -1110,6 +1121,30 @@ class Sim:
         if not b: return "You are in no alliance"
         w = [m for m in b["who"] if m != c]; self.pact[c, w] = self.pact[w, c] = False; b["who"].remove(c); [self.befriend(c, m, -14, -8) for m in w]; b.pop("own", None) if b["lead"] == c else None; self.friendly(); self.say(f"{self.name(c)} leaves {b['name']}", self.seat[c], None)
     def accept_pact(self, who): b = self.bloc(self.me); self.enter(who, b) if b and b["lead"] == self.me and not self.bloc(who) and min(self.rel[who, m] for m in b["who"]) > -45 else self.ally(self.me, who)
+    # ---- what only an admin can do
+    def shut_out(self, c, b): return any(x == c and t > self.t for x, t in b.get("ban", ()))
+    def end_fights(self, c, who):                          # c and its puppets stop fighting these countries; everybody keeps what they hold
+        side = {c, *self.puppets(c)}; who = set(who) - side; foes = set()
+        for q in self.wars[:]:
+            for e, f in (("a", "d"), ("d", "a")):
+                if side & set(q[e]) and who & set(q[f]): foes |= set(q[f]); q[e] = [x for x in q[e] if x not in side]
+            if not q["a"] or not q["d"]: self.wars.remove(q)
+        self.crises = [q for q in self.crises if not (q[0] in side and q[1] in who or q[1] in side and q[0] in who)]
+        if foes: self.friendly(); [self.make_truce(x, f, 2, -50) for x in side for f in foes]; self.stop_all()
+    def warm(self, c, who):                                # so that a forced friendship lasts
+        for x in who:
+            if x != c:
+                for a, v in ((self.old, 30), (self.rel, 60), (self.bond, 15)): a[c, x] = a[x, c] = max(a[c, x], v)
+    def force_in(self, c, b):                              # c becomes a member, whatever anybody thinks of it
+        self.lord[c] and self.set_free(c); o = self.bloc(c); o and o is not b and self.leave_bloc(c)
+        if b in self.blocs: b["ban"] = [q for q in b.get("ban", ()) if q[0] != c]; self.end_fights(c, b["who"]); self.warm(c, b["who"]); self.enter(c, b)
+    def force_out(self, c, b): b["ban"] = [q for q in b.get("ban", ()) if q[0] != c and q[1] > self.t] + [[int(c), int(self.t + 24 * 365 * 3)]]; self.leave_bloc(c)
+    def force_pact(self, c, on):                           # an alliance between c and the player, without a name
+        me = self.me
+        if on: self.lord[c] and self.set_free(c); self.end_fights(c, [me]); self.warm(c, [me]); self.ally(c, me); self.tell(f"{self.name(c)} and {self.name(me)} form an alliance", self.seat[c], None, c, me)
+        else: self.pact[c, me] = self.pact[me, c] = False; self.befriend(c, me, -14, -8); self.friendly(); self.tell(f"{self.name(me)} ends its alliance with {self.name(c)}", self.seat[c], None, c, me)
+    def force_puppet(self, c):
+        me = self.me; self.lord[me] and self.set_free(me); self.lord[c] and self.set_free(c); self.end_fights(c, [me, *self.puppets(me)]); self.warm(c, [me]); self.make_puppet(c, me); self.loyal[c] = 70; self.stop_all(); self.say(f"{self.name(c)} is now a puppet of {self.name(me)}", self.seat[c], {c: False, me: True})
     def invite(self, c):
         b = self.bloc(self.me)
         if not b or b["lead"] != self.me: return "You lead no alliance"
@@ -1190,8 +1225,9 @@ class Sim:
             if q < hot: v = r.uniform(8, 24); self.befriend(a, b, -v, -.2 * v); self.gossip(f"Shots are fired between {self.name(a)} and {self.name(b)}", self.edge_of(a, b), {a: False, b: False}, a, b)
             elif q > 1 - .013: v = r.uniform(8, 20); self.befriend(a, b, v, .3 * v); self.gossip(f"{self.name(a)} and {self.name(b)} hold talks", self.edge_of(a, b), {a: True, b: True}, a, b)
             elif q > .9862 and self.rel[a, b] > -40 and r.random() < .5: self.old[a, b] = self.old[b, a] = self.old[a, b] * .5; self.tell(f"{self.name(a)} and {self.name(b)} settle an old quarrel", self.edge_of(a, b), {a: True, b: True}, a, b)
-        if r.random() < .036:
-            k = np.argwhere(ok & self.nb & (self.old > -15) & (self.old < 25) & (np.minimum(self.people[:, None], self.people[None, :]) > 1.5e6))
+        fell = self.storm["fell"]; wild = 0 < fell and t - fell < 24 * 365 * 4; ex = np.zeros(C, bool); ex[self.storm["old"] if fell else []] = True
+        if r.random() < (.11 if wild else .036):           # in the years after the fall of NATO old quarrels wake up, most of them between its members of old
+            k = ok & self.nb & (self.old > -15) & (self.old < 25) & (np.minimum(self.people[:, None], self.people[None, :]) > 1.5e6); k = np.argwhere(k & ex[:, None] & ex[None, :] if wild and r.random() < .7 else k)
             if len(k): a, b = k[r.integers(len(k))].tolist(); v = r.uniform(28, 58); self.old[a, b] = self.old[b, a] = min(0, self.old[a, b]) - v; self.befriend(a, b, -v * .6); self.tell(f"{self.name(a)} and {self.name(b)} quarrel over their border", self.edge_of(a, b), {a: False, b: False}, a, b)
         # a crisis comes before every war of a computer country
         inside = {c for q in self.crises for c in q[:2]}
@@ -1200,7 +1236,7 @@ class Sim:
             if a in inside or b in inside or self.truce.get((a, b), -1) > t or self.cool.get((a, b), -1) > t: continue
             if you[a] and you[b]: continue                 # players decide themselves whether they fight each other
             best = max((self.odds(x, y) * (.6 + .8 * self.temper[x]), x, y) for x, y in ((a, b), (b, a))) if not (you[a] or you[b]) else (0, b if you[a] else a, a if you[a] else b); _, x, y = best; o = self.odds(x, y) if not self.lord[x] else 0.          # puppets do not begin wars
-            if r.random() > .3 * self.temper[x] * GOVBOLD[self.gov[x]] * (.3 if self.gov[x] == self.gov[y] == 0 else 1) * (2.4 if you[y] else 1) or o < .9 or self.P[x] < 7 or not self.can_reach(x, y) or self.busy[x] or self.rest[x] > t or self.money[x] < -self.limit()[x] * .5: continue
+            if r.random() > .3 * self.temper[x] * GOVBOLD[self.gov[x]] * ((.3 if not fell else .75) if self.gov[x] == self.gov[y] == 0 else 1) * (2.4 if you[y] else 1) or o < .9 or self.P[x] < 7 or not self.can_reach(x, y) or self.busy[x] or self.rest[x] > t or self.money[x] < -self.limit()[x] * .5: continue
             days = int(r.integers(70, 120) if you[y] else r.integers(45, 100)); self.crises.append([x, y, days]); inside |= {x, y}; self.say(f"{self.name(x)} prepares for war against {self.name(y)}", self.seat[y], {y: False}); self.ask(y, "threat", who=x)
         for q in self.crises[:]:
             a, b, left = q; q[2] -= 5
@@ -1214,21 +1250,71 @@ class Sim:
             if self.odds(a, b) >= self.nerve(a) and not self.busy[a]: self.declare(a, b)
             else: self.befriend(a, b, 20, 4); self.say(f"{self.name(a)} does not dare to attack {self.name(b)}", self.seat[a], {b: True})
         # friends look for each other when somebody frightens them, and leave when they lose trust
+        self.small_pacts(); hollow = np.zeros(C, bool); hollow[self.nato()["who"] if self.storm.get("hit") and self.nato() else []] = True; inside = np.zeros(C, bool); inside[[c for b in self.blocs for c in b["who"]] if self.storm["fell"] else []] = True          # nobody goes back into NATO, and after its fall nobody collects one ally after the other
+
         weak = self.nb & ~self.pact & (self.P[None, :] > 1.2 * self.P[:, None]) & ((self.rel < -42) | (self.fear[None, :] > 35))
         for c in np.flatnonzero(weak.any(1) & self.exists & (r.random(C) < .035)).tolist():
-            if you[c] or self.busy[c] or self.lord[c] or self.pact[c].sum() > 8: continue
-            k = [x for x in np.flatnonzero((self.rel[c] >= 48) & ~self.pact[c] & self.exists & ~self.busy & (self.lord == 0)).tolist() if self.P[x] > .5 * self.P[c]]
+            if you[c] or self.busy[c] or self.lord[c] or self.pact[c].sum() > 8 or inside[c] or any(self.shut_out(c, b) for b in self.blocs): continue
+            k = [x for x in np.flatnonzero((self.rel[c] >= np.where(ex[c] | ex, self.enough(), 48)) & ~hollow & ~self.pact[c] & self.exists & ~self.busy & (self.lord == 0)).tolist() if self.P[x] > .5 * self.P[c]]
             if not k: continue
             x = max(k, key=lambda x: self.rel[c, x] + 20 * self.nb[c, x])
             b = self.bloc(x)
             if b and not you[x] and you[b["lead"]] and not self.bloc(c): self.ask(b["lead"], "enter", True, who=c); continue
             if you[x]: self.ask(x, "pact", True, who=c)
-            elif b and self.why_not_member(c, b) is None: self.enter(c, b)
-            else: self.ally(c, x); self.tell(f"{self.name(c)} and {self.name(x)} form an alliance", self.seat[c], None, c, x)
+            elif b and self.why_not_member(c, b) is None and (not fell or len(b["who"]) < 6): self.enter(c, b)          # after the fall of NATO alliances stay small
+            elif not (b and self.storm["fell"]): self.ally(c, x); self.tell(f"{self.name(c)} and {self.name(x)} form an alliance", self.seat[c], None, c, x)
         for a, b in np.argwhere(np.triu(self.pact & (self.rel < 6) & ~self.war)).tolist():
             if self.lord[a] == b or self.lord[b] == a or you[a] and you[b]: continue
             if r.random() < .08 and not self.co[a, b]: self.pact[a, b] = self.pact[b, a] = False; self.friendly(); x, y = (b, a) if you[a] else (a, b); self.tell(f"{self.name(x)} ends its alliance with {self.name(y)}", self.seat[x], {y: False}, a, b)
         for a, b in np.argwhere(self.guard & (self.rel < -10)).tolist(): self.guard[a, b] = you[a]
+    # ---- the great solar storm. Everybody keeps power and spare parts for themselves, most members leave NATO, and small alliances take its place
+    def plan_storm(self, r):
+        lo = max(STORM[0], self.t + 24 * 45); hi = max(STORM[1], lo + 24 * 120); self.dark = np.zeros(self.C); self.storm = dict(at=int(r.integers(lo, hi)), seen=0, hit=0, next=0, go=[], old=[], fell=0)          # when it comes; have astronomers seen it, has it hit; the next members leave, who wants to leave, who was in NATO; when NATO had fallen apart
+    def nato(self): return next((b for b in self.blocs if b["name"] == "NATO" and not b.get("own")), None)
+    def storm_day(self):
+        q, t = self.storm, self.t
+        if q["hit"] and self.dark.any(): left = REPAIR - (t - q["hit"]) / 24; self.dark = self.dark * (1 - 1 / left) if left > 1.5 else np.zeros(self.C); self.seen = -1
+        if not q["seen"] and t >= q["at"] - 24 * 12: q["seen"] = 1; self.say("Astronomers see a group of giant sunspots. It turns towards the Earth", self.at.c and self.seat[self.at.c], None)
+        if not q["hit"] and t >= q["at"]: self.storm_hits()
+        elif q["hit"] and not q["fell"] and t >= q["next"]: self.crumble()
+    def storm_hits(self):                                      # the further from the equator, the more power plants and lines burn out
+        q = self.storm; q["hit"], q["next"] = int(self.t), int(self.t + 24 * 12); la = np.abs(self.w.lat[self.seat].astype(float)); self.dark = np.clip((.15 + .42 * np.clip((la - 15) / 40, 0, 1)) * self.rng.uniform(.85, 1.15, self.C), 0, .65) * self.exists; self.seen = -1; self.support = np.maximum(0, self.support - 4 * self.exists)
+        self.say("A giant solar storm hits the Earth. Power grids burn out on every continent", self.at.c and self.seat[self.at.c], False)
+        for p in self.seats: p.c and self.ask(p.c, "storm", True, who=int(p.c), n=round(float(self.dark[p.c]), 2))
+    def crumble(self):                                     # every two to four weeks some more members leave
+        q, r, b = self.storm, self.rng, self.nato()
+        if not q["old"]:                                   # the quarrel begins, and everybody thinks about what they want
+            if not b or len(b["who"]) < 8: q["fell"] = int(self.t); return          # there was not much left of it anyway
+            w = q["old"] = [int(c) for c in b["who"]]; mine = [c for c in w if not self.human[c]]; like = {c: float(self.rel[c, w].mean()) + r.normal(0, 14) - (18 if c == b["lead"] else 0) for c in mine}; stay = sorted(mine, key=like.get)[-int(r.integers(3, 6)):]; q["go"] = [c for c in sorted(mine, key=like.get) if c not in stay]
+            self.say("NATO members quarrel over power, food and spare parts. Nobody wants to share", self.seat[b["lead"]], {c: False for c in w}); q["next"] = int(self.t + 24 * r.integers(8, 16)); [self.ask(p.c, "nato", True, who=int(p.c)) for p in self.seats if p.c in w]; return
+        n = int(r.integers(5, 9)); now = [c for c in q["go"][:n] if b and c in b["who"] and not self.human[c] and self.exists[c]]; q["go"] = q["go"][n:]; q["next"] = int(self.t + 24 * r.integers(14, 28))
+        if now:
+            boss = b["lead"]; [self.go_away(c, b) for c in now]; self.friendly(); now.sort(key=lambda c: (c != boss, -self.gdp[c])); self.say(f"{listed([self.name(c) for c in now]) if len(now) < 4 else ', '.join(self.name(c) for c in now[:3]) + f" and {many(len(now) - 3, 'other')}"} leave{'s' if len(now) == 1 else ''} NATO", self.seat[now[0]], {c: None for c in now})
+        if not q["go"]: self.fall_apart()
+    def go_away(self, c, b): w = [m for m in b["who"] if m != c]; self.pact[c, w] = self.pact[w, c] = False; b["who"].remove(c); [self.befriend(c, m, -8, -4) for m in w]
+    def fall_apart(self):                                  # from now on everybody looks after themselves
+        q = self.storm; q["fell"] = int(self.t); w = q["old"]; b = self.nato(); x = np.ix_(w, w); self.old[x] = np.where(self.old[x] > 0, self.old[x] * .6, self.old[x]); left = [int(c) for c in b["who"]] if b else []
+        self.say(f"NATO is only a shell now: {len(left)} of {len(w)} members are left" if left else "NATO does not exist any more", self.seat[left[0] if left else w[0]], None)
+        for p in self.seats: p.c and self.ask(p.c, "shell", True, who=int(p.c), n=len(w), left=left)
+    def enough(self): return 25 if self.storm["fell"] else 48          # how good relations must be for an alliance: after the fall everybody looks for new friends
+    def shrug(self): return .55 if self.storm["fell"] else 1.          # and nobody has time to be angry about wars far away
+    def town_of(self, c): return next((q[0] for q in self.w.cities if q[4] and self.w.owner[q[5]] == c), self.name(c))
+    def small_pacts(self):                                 # neighbours who like each other found an alliance of three to six
+        q, r = self.storm, self.rng
+        if not q["fell"] or not q["old"] or self.t - q["fell"] < 24 * 40 or r.random() > .12: return
+        inside = {c for b in self.blocs for c in b["who"]}; free = self.exists & ~self.busy & (self.lord == 0) & (self.fear < 35) & (self.Fac > 0); free[list(inside)] = False; mine = [c for c in q["old"] if free[c] and not self.human[c]]
+        if len(mine) < .42 * len(q["old"]): return          # enough of them have found somebody
+        X = self.vec[self.seat]; near = self.nb | (X @ X.T > math.cos(900 / self.w.radius)); c = int(r.choice(mine)); w, size = [c], int(r.integers(3, 7))
+        while len(w) < size:
+            k = [x for x in np.flatnonzero(free & near[w].any(0) & (self.rel[w].min(0) > 4) & (self.rel[c] >= 14)).tolist() if x not in w and not self.human[x]]
+            if not k: break
+            w.append(max(k, key=lambda x: self.rel[w, x].mean() + 12 * self.nb[w, x].any() + r.normal(0, 8)))
+        if len(w) < 3: return
+        w.sort(key=lambda c: -self.gdp[c]); boss = w[0]; names = [f.format(self.town_of(c)) for f in ("{} Pact", "{} Treaty", "{} Union", "{} League") for c in (boss, w[1])]; r.shuffle(names); name = next((n for n in names if len(n) <= 28 and n != "Warsaw Pact" and all(plain(b["name"]) != plain(n) for b in self.blocs)), None)
+        if not name: return
+        x = np.ix_(w, w); self.pact[x] = True; self.guard[x] = False; np.fill_diagonal(self.pact, False); [self.befriend(a, b, 14, 8) for i, a in enumerate(w) for b in w[:i]]; self.blocs.append(dict(name=name, lead=int(boss), who=[int(c) for c in w])); self.friendly(); self.say(f"{listed([self.name(c) for c in w])} found an alliance: {name}", self.seat[boss], None)
+        for p in self.seats:
+            if p.c and free[p.c] and near[p.c, w].any() and self.rel[p.c, w].min() > -20 and self.rel[p.c, boss] > 0: self.ask(p.c, "invite", True, who=int(boss), name=name)
     # ---- the AI race between the continents
     def put_halls(self, late=False):                       # the data centers of January 2026, in the largest states, each with a power plant of its own
         for n, k in HALLS.items():
@@ -1389,11 +1475,11 @@ class Sim:
         if old == 0: p[0] += p[5]; p[5] = 0
         self.gov[c] = j; k = np.arange(6) != j; new = max(float(p[j]), 48.); p[k] *= (100 - new) / max(p[k].sum(), 1e-9); p[j] = new
         if j == 0: p[5] = p[0] * .42; p[0] -= p[5]
-        self.vote[c] = self.t + TERM if j == 0 else 0; self.unrest[c] = 0; self.temper[c] = self.rng.beta(2, 3); self.support[c] = dict(vote=55, focus=max(40, self.support[c] - 6), uprising=45, puppet=42)[how]
+        self.vote[c] = self.t + TERM if j == 0 else 0; self.unrest[c] = 0; self.temper[c] = self.rng.beta(2, 3); self.support[c] = dict(vote=55, focus=max(40, self.support[c] - 6), uprising=45, puppet=42, order=50)[how]
         self.paid[c] = -1
         if you: self.helps[c] = -1; self.via[c] = 0; you.fallen or how != "focus" and self.fresh_team(c)
         else: how == "focus" or self.fresh_team(c)
-        self.remod(c); a = GOVS[j][0].lower(); a = f"a{'n' if a[0] in 'aeiou' else ''} {a} government"; text = f"{a} now" + dict(vote=", after a vote", focus="", uprising=", after an uprising", puppet=f", chosen by {self.name(self.lord[c])}")[how]; self.to(c, "You have " + text, self.seat[c], None); self.say(f"{self.name(c)} has {text}", self.seat[c], None, c)
+        self.remod(c); a = GOVS[j][0].lower(); a = f"a{'n' if a[0] in 'aeiou' else ''} {a} government"; text = f"{a} now" + dict(vote=", after a vote", focus="", order="", uprising=", after an uprising", puppet=f", chosen by {self.name(self.lord[c])}")[how]; self.to(c, "You have " + text, self.seat[c], None); self.say(f"{self.name(c)} has {text}", self.seat[c], None, c)
         if you and how == "uprising" and not you.fallen: self.ask(c, "uprising", who=int(c), won=j, forced=you.forced)
     def help_party(self, j): self.helped = -1 if self.helped == j else j
     # ---- focuses: what a government works on
@@ -1624,16 +1710,19 @@ class Sim:
         foe = next((c for c in np.flatnonzero(self.pact[b]).tolist() if self.rel[me, c] < -45), 0)
         if self.fear[me] > 40: return "Your wars frighten them"
         if foe: return f"Their ally {self.name(foe)} would never accept you"
-        if self.rel[me, b] < 48: return f"Relations must be 48, now they are {self.rel[me, b]:.0f}".replace("-", "\u2212")
+        if self.rel[me, b] < self.enough(): return f"Relations must be {self.enough()}, now they are {self.rel[me, b]:.0f}".replace("-", "\u2212")
         if self.P[me] < .08 * self.P[b]: return "Your army is too small to help them"
     def leave_pact(self, b): me = self.me; self.pact[me, b] = self.pact[b, me] = False; self.befriend(me, b, -30, -18); self.friendly()
     def danger(self): return sorted((q for q in self.crises if q[1] == self.me), key=lambda q: q[2])
     def homeward(self):                                    # troops left in a country they may no longer be in walk home
         u, n, w = self.u, self.n, self.w; k = np.flatnonzero(u["alive"][:n] & (u["nxt"][:n] < 0) & (w.kind[u["loc"][:n]] == 1)); k = k[~(self.may | self.war)[u["owner"][k], w.holder[u["loc"][k]]]]
-        for i in k.tolist():
-            p = self.held(int(u["owner"][i]))
-            if len(p): self.order(i, p[np.argmax(self.vec[p] @ self.vec[u["loc"][i]])], free=True)
-            else: u["alive"][i] = False
+        self.going = k[np.lexsort((u["loc"][k], u["owner"][k]))].tolist()          # a long way takes a moment to find, so they set off one after the other during the day
+    def go_home(self, i):
+        u, w = self.u, self.w; c, at = int(u["owner"][i]), int(u["loc"][i])
+        if not u["alive"][i] or u["nxt"][i] >= 0 or w.kind[at] != 1 or self.may[c, w.holder[at]] or self.war[c, w.holder[at]]: return
+        p = self.held(c)
+        if len(p): self.order(i, p[np.argmax(self.vec[p] @ self.vec[at])], free=True)
+        else: u["alive"][i] = False
     # ---- the computer: used for every other country, and for your brigades when you give them a front
     def think(self, part):                                 # a fifth of the countries every day, in four portions
         d = self.t // 24; w = self.w; you = [(q, len(self.units(q.c))) for q in self.seats if q.c]
@@ -1652,8 +1741,8 @@ class Sim:
             if self.money[c] > BUILD[0][1] * 1.3 + (self.tax[c] * 10 if war else 0) + (0 if c in self.now else self.tax[c] * 16) and self.busy_builders(c) < self.builders(c):
                 hall = self.wants_hall(c, war); p = self.held(c); p = p[w.owner[p] == c]
                 if hall and self.money[c] < BUILD[HALL][1] * 1.15 + self.tax[c] * 16 and self.bill[c] * 300 > BUILD[HALL][1] and self.rng.random() < .5: kind = -1          # saving for one
-                else: kind = 1 if self.Pow[c] < self.load[c] * 1.05 + 1 else HALL if hall and self.money[c] > BUILD[HALL][1] * 1.15 else (2 + int(np.argmax(self.price / PRICE)) if (self.price / PRICE).max() > 1.12 and self.rng.random() < .6 else 0)
-                if kind == HALL: p = p[np.array([self.used_halls(q) < self.halls(q) for q in w.state[p]], bool)] if len(p) else p
+                else: kind = 1 if self.Pow[c] / (1 - self.dark[c]) < self.load[c] * 1.05 + 1 else HALL if hall and self.money[c] > BUILD[HALL][1] * 1.15 else (2 + int(np.argmax(self.price / PRICE)) if (self.price / PRICE).max() > 1.12 and self.rng.random() < .6 else 0)
+                if kind == HALL and len(p): p = p[np.isin(w.state[p], [q for q in np.unique(w.state[p]) if self.used_halls(q) < self.halls(q)])]
                 if len(p) and kind >= 0:
                     v = self.pop_state[w.state[p]] ** .5; q = int(self.rng.choice(p, p=v / v.sum())); self.build(c, kind, q)
             now = len(self.units(c)); usual = self.norm[c] * self.people[c]; full = not war and now + sum(q[0] == c for q in self.queue) >= max(3, usual * (2.2 if alarm or c in hot else 1.5 if uneasy else 1.15))
@@ -1867,7 +1956,8 @@ class Sim:
             if kind == "call": return bool(self.war_of(who, q["foe"])) and not self.war[me, q["foe"]]
             if kind == "pact": return not self.pact[me, who] and not self.war[me, who]
             if kind == "threat": return any(v[0] == who and v[1] == me for v in self.crises)
-            return kind in ("war", "lost", "vote", "uprising", "free", "follow")
+            if kind == "nato": return bool(b) and b is self.nato()
+            return kind in ("war", "lost", "vote", "uprising", "free", "follow", "storm", "shell")
         return [q for q in self.asks if ok(q)]
     # ---- saving
     @staticmethod
@@ -1879,7 +1969,7 @@ class Sim:
         q = Seat(int(d["c"]), str(d["who"])[:16]); q.fallen = int(d["fallen"]); q.warned = set(d["warned"]); q.missions = [list(v) for v in d["missions"]]; q.sent = {a: v for a, v in d["sent"]}; q.upnext, q.forced, q.waits = d["next"], d["forced"], bool(d["waits"]); q.armies = self.unpack_armies(d["armies"]); return q
     def pack(self):
         k = self.units(); r = lambda a, d=4: np.round(np.asarray(a, float), d).tolist(); u = {f: (r(self.u[f][k]) if self.F[f] is np.float32 else self.u[f][k].astype(int).tolist()) for f in self.F}; new = {int(a): j for j, a in enumerate(k)}
-        return dict(t=self.t, S=r(self.S), race=dict(brain=r(self.brain, 1), solo=r(self.solo, 1), gave=r(self.gave, 1), lone=np.flatnonzero(self.lone).tolist(), zeal=r(self.zeal, 2), moved={int(c): int(self.moved[c]) for c in np.flatnonzero(self.moved > 0)}, ahead=int(self.ahead), steps=self.steps.tolist(), past=self.past), money=r(self.money, 2), stock=r(self.stock, 2), pool=r(self.pool, 1), share=r(self.share), goal=r(self.goal), mix=r(self.mix, 1), service=self.service.tolist(), price=r(self.price), lost=r(self.lost, 0), other=r(self.other), aid=r(self.aid), numbers=self.numbers.tolist(), fort={int(p): float(self.fort[p]) for p in np.flatnonzero(self.fort)},
+        return dict(t=self.t, S=r(self.S), quick=sorted(self.quick), storm=dict(self.storm), dark=r(self.dark), race=dict(brain=r(self.brain, 1), solo=r(self.solo, 1), gave=r(self.gave, 1), lone=np.flatnonzero(self.lone).tolist(), zeal=r(self.zeal, 2), moved={int(c): int(self.moved[c]) for c in np.flatnonzero(self.moved > 0)}, ahead=int(self.ahead), steps=self.steps.tolist(), past=self.past), money=r(self.money, 2), stock=r(self.stock, 2), pool=r(self.pool, 1), share=r(self.share), goal=r(self.goal), mix=r(self.mix, 1), service=self.service.tolist(), price=r(self.price), lost=r(self.lost, 0), other=r(self.other), aid=r(self.aid), numbers=self.numbers.tolist(), fort={int(p): float(self.fort[p]) for p in np.flatnonzero(self.fort)},
                     pact=[[int(a), int(b)] for a, b in zip(*np.nonzero(self.pact))], wars=[dict(q) for q in self.wars], blocs=[dict(q) for q in self.blocs], lord={int(c): [int(self.lord[c]), round(float(self.loyal[c]), 1), int(self.duty[c]), int(self.since[c])] for c in np.flatnonzero(self.lord)}, projects=[list(q) for q in self.projects], queue=[[int(v) for v in q] for q in self.queue], units=u, route={new[i]: [int(v) for v in v_] for i, v_ in self.route.items() if i in new}, news=self.news[-20:], fallen=self.fallen, warned=sorted(int(c) for c in self.warned),
                     people=r(self.people, 0), gdp=r(self.gdp), rel=squeeze(self.rel), old=squeeze(self.old), bond=squeeze(self.bond), mood=squeeze(self.mood), fear=r(self.fear, 1), temper=r(self.temper, 2), guard=[[int(a), int(b)] for a, b in zip(*np.nonzero(self.guard))], crises=[[int(v) for v in q] for q in self.crises], missions=[[int(v) for v in q] for q in self.missions],
                     pays=[list(q) for q in self.pays], asks=[dict(q) for q in self.asks], talk=self.talk, truce=[[*k, v] for k, v in self.truce.items() if v > self.t], cool=[[*k, int(v)] for k, v in self.cool.items() if v > self.t], sent=[[k, int(v)] for k, v in self.sent.items() if v > self.t], rest=self.rest.tolist(), focus=dict(done={int(c): " ".join(v) for c, v in self.done.items()}, now={int(c): list(q) for c, q in self.now.items()}, next=self.upnext, support=r(self.support, 1), spend=self.spend.tolist(), grief=r(self.grief, 0), cause=[[*k, v] for k, v in self.cause.items() if v > self.t], soft=[[*k, v] for k, v in self.soft.items() if v > self.t]), rule=dict(gov=self.gov.tolist(), party=r(self.party, 2), vote=self.vote.tolist(), unrest=r(self.unrest, 0), helped=self.helped, forced=self.forced, waits=self.waits, ads=self.ads, belief=round(self.belief, 4), paid=self.paid.tolist(), via=self.via.tolist(), trust=r(self.trust, 3)), armies=self.pack_armies(self.armies), who=self.at.who, seats=[self.pack_seat(q) for q in [*self.seats, *(self.away or {}).values()] if q is not self.at and q.c])
@@ -1895,10 +1985,11 @@ class Sim:
         self.pact[:] = False
         for a, b in d["pact"]: self.pact[a, b] = True
         self.lord[:] = 0; [(self.lord.__setitem__(int(c), int(q[0])), self.loyal.__setitem__(int(c), float(q[1])), self.duty.__setitem__(int(c), int(q[2])), self.since.__setitem__(int(c), int(q[3]))) for c, q in d.get("lord", {}).items()]
+        self.quick = {int(c) for c in d.get("quick", ())}
         self.blocs = [dict(q, who=[int(c) for c in q["who"]]) for q in d["blocs"]] if "blocs" in d else [dict(name=n, lead=self.id[a], who=[self.id[q] for q in g.split(",")]) for n, a, g in BLOCS]          # before 0.7.1 alliances had no names
         self.wars = [dict(a=[int(v) for v in q["a"]], d=[int(v) for v in q["d"]], start=int(q["start"]), moved=int(q["moved"]), took=int(q["took"]), mark=[int(v) for v in q["mark"]], asked=int(q.get("asked", -9999)), called=[int(v) for v in q.get("called", [])]) for q in d["wars"]]; self.projects = [list(q) for q in d["projects"]]; self.queue = [list(q) for q in d["queue"]]; n = len(d["units"]["owner"]); size = max(4096, n * 2); self.u = {k: np.zeros(size, t) for k, t in self.F.items()}
         for k in self.F: self.u[k][:n] = d["units"].get(k, 0) if k == "army" else d["units"][k]
-        self.todo = {}; self.placed = {}; self.shared = {}; self.stamp += 1; self.armies = self.unpack_armies(d.get("armies", [])); self.at.who = str(d.get("who", ""))[:16]; self.away = {int(q["c"]): self.unpack_seat(q) for q in d.get("seats", ())}; self.start_politics()          # friends of a game together start as away
+        self.todo = {}; self.going = []; self.placed = {}; self.shared = {}; self.stamp += 1; self.armies = self.unpack_armies(d.get("armies", [])); self.at.who = str(d.get("who", ""))[:16]; self.away = {int(q["c"]): self.unpack_seat(q) for q in d.get("seats", ())}; self.start_politics()          # friends of a game together start as away
         if "rel" in d:                                     # games saved before 0.4.0 start with the relations of 2026
             self.people, self.gdp = np.array(d["people"], float), np.array(d["gdp"], float); self.rel, self.old, self.bond, self.mood = (unsqueeze(d[k], C) for k in ("rel", "old", "bond", "mood")); self.fear, self.temper = np.array(d["fear"], float), np.array(d["temper"], float); self.crises, self.missions = [list(q) for q in d["crises"]], [list(q) for q in d["missions"]]; self.pays = [list(q) for q in d["pays"]]; self.asks = [dict(q) for q in d["asks"]]
             for a, b in d["guard"]: self.guard[a, b] = True
@@ -1912,7 +2003,9 @@ class Sim:
             self.now = {int(c): [str(v[0]), int(v[1]), float(v[2])] for c, v in q["now"].items() if v[0] in self.tree(int(c))["focus"]}; self.upnext = q["next"]; self.support, self.spend, self.grief = np.array(q["support"], float), np.array(q["spend"], int), np.array(q["grief"], float); self.cause, self.soft = ({(a, b): v for a, b, v in q[k]} for k in ("cause", "soft")); self.strike = np.interp(self.support, (0, 30, 75, 100), (.8, 1, 1, 1.04))
         self.reseat(range(1, C))
         if n and (self.u["loc"][:n].min() < 1 or self.u["loc"][:n].max() >= self.w.n or self.u["owner"][:n].max() >= C): raise ValueError("units")
-        self.n = n; self.route = {int(i): [int(v) for v in r] for i, r in d["route"].items()}; self.news = [tuple(q) for q in d["news"]]; self.fallen = int(d["fallen"]); self.warned = set(d.get("warned", [])); self.wary = None; self.battles = {}; q = d.get("race"); self.lone[:] = False; q or self.put_halls(True); self.friendly(); self.recount(); self.market(); self.sup_v = -1; self.nb_v = -1; self.reckon(); self.start_race()
+        self.n = n; self.route = {int(i): [int(v) for v in r] for i, r in d["route"].items()}; self.news = [tuple(q) for q in d["news"]]; self.fallen = int(d["fallen"]); self.warned = set(d.get("warned", [])); self.wary = None; self.battles = {}; q = d.get("race"); self.lone[:] = False; q or self.put_halls(True); self.plan_storm(np.random.default_rng([self.t, 2029]))          # games saved before 0.8.4 know nothing about the storm: it is still to come
+        if "storm" in d: v = d["storm"]; self.storm = dict({k: int(v[k]) for k in ("at", "seen", "hit", "next", "fell")}, go=[int(c) for c in v["go"]], old=[int(c) for c in v["old"]]); self.dark = np.clip(np.array(d["dark"], float), 0, .9); need(len(self.dark) == C)
+        self.friendly(); self.recount(); self.market(); self.sup_v = -1; self.nb_v = -1; self.reckon(); self.start_race()
         if q: self.brain, self.solo, self.gave, self.zeal = (np.array(q[k], float) for k in ("brain", "solo", "gave", "zeal")); self.lone[:] = False; self.lone[q["lone"]] = True; self.ahead, self.steps, self.past = int(q["ahead"]), np.array(q["steps"], int), [list(v) for v in q["past"]]; [self.moved.__setitem__(int(c), v) for c, v in q["moved"].items()]
         else: self.brain += np.bincount(self.cont, self.Dat * ~self.lone, 6) * self.t / 24; self.past = [self.sample()]; self.steps = np.searchsorted([a[0] for a in ABLE], grade(self.brain), "right")
         self.placing(); [self.remod(c) for c in range(1, C)]; self.market(); self.made = np.zeros((C, 5)); self.lack = np.zeros((C, 5)); self.interest = np.zeros(C); self.ad_bill(); self.bill = self.tax - self.services - self.wages + self.trade + self.other - self.advert
@@ -1943,8 +2036,21 @@ def mine_(m, v): need(type(v) is list and len(v) <= 20000 and all(type(i) is int
 def army_(m, v): need(type(v) is int); a = m.army(v); need(a is not None); return a
 def army_or_none(m, v): return army_(m, v) if v else None
 def plain_(v): return v.item() if isinstance(v, np.generic) else [plain_(q) for q in v] if isinstance(v, (list, tuple, np.ndarray)) else v
-def obey(m, name, args):                                   # carries out one order of the player in the seat m.at; returns None, a reason in words, or a number
-    kinds, f = ORDERS.get(name) or (None, None); need(f is not None and len(args) == len(kinds)); need(not m.fallen); return f(m, *(k(m, v) for k, v in zip(kinds, args)))
+# Admin powers belong to whoever has the key file that fits this lock (made with tools/admin_key.py). The host of a game asks a new question for every guest, and only the key can answer it: the key itself never leaves its PC.
+LOCK = int("e37f0fce96d82398e235d6f71e747327c4b0f9344811c0f2dbdc8bca19e42f4f91ff73fe3187d731ef8d58d722c55283226c0302487c402120ced24bebef0473512de3e00541378d3f9e99a7fa9308f4173a190bf04f1eab2415499eb14ccc07fe7afc42e92e89689cce21ba58605ccc893bcdd9ba530315a73c09a3d6e7e9937e7d28dba8a4b72b8c5680288f480edd83b486b86ddc6173c6b772d5cf70dc8cfb997344d75408e2463d2682dcaa554d007f116d70409a2ccaa6ae0933d7309f8755f5f08719959a72a3f7e988840151aa3ff15ef118970f77ed94ef377e82f35d3357c0857221db46282aef41c72fa1bf551a509476f3874209d8bd95c887f7", 16); KEYFILE = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Orbistellar", "admin.key"); ADMIN_ORDERS = set()
+def riddle(text): return int.from_bytes(b"".join(hashlib.sha512(f"orbistellar admin {i} {text}".encode("utf8")).digest() for i in range(LOCK.bit_length() // 512 + 1)), "big") % LOCK
+def solve(text, key): return f"{pow(riddle(text), key, LOCK):x}"
+def solved(text, v):
+    try: return bool(text) and type(v) is str and len(v) <= 600 and pow(int(v, 16), 65537, LOCK) == riddle(text)
+    except ValueError: return False
+def read_key():
+    try: key = int(open(KEYFILE, encoding="utf8").read(2000).strip(), 16); return key if solved("mine", solve("mine", key)) else None
+    except (OSError, ValueError): return None
+def power(*kinds):
+    def keep(f): need(f.__name__ not in ORDERS); ADMIN_ORDERS.add(f.__name__); return order(*kinds)(f)
+    return keep
+def obey(m, name, args, boss=False):                       # carries out one order of the player in the seat m.at; returns None, a reason in words, or a number
+    need(boss or name not in ADMIN_ORDERS); kinds, f = ORDERS.get(name) or (None, None); need(f is not None and len(args) == len(kinds)); need(not m.fallen); return f(m, *(k(m, v) for k, v in zip(kinds, args)))
 @order(whole(0, len(BUILD)), a_place)
 def build(m, kind, prov): return m.build(m.me, kind, prov)
 @order(whole(0, 1 << 16), whole(0, len(BUILD)), whole(0, 1 << 16))
@@ -1993,6 +2099,27 @@ def aim(m, a, provs, marks): need(provs and marks and a["kind"] == 1); a.update(
 def guard(m, a): m.set_order(a, 2)
 @order(army_)
 def rest(m, a): m.set_order(a, 0)
+@power(a_land, whole(-10 ** 9, 10 ** 9 + 1))
+def admin_give_money(m, c, v): m.money[c] += v
+@power(a_land, yes_no)
+def admin_at_once(m, c, on): (m.quick.add if on else m.quick.discard)(c); on and m.work(c)
+@power(a_land, whole(0, 5), whole(1, 26), whole(0, 1 << 20))
+def admin_create(m, c, kind, n, p):                              # brigades out of nothing, in p if it belongs to c, otherwise in the capital
+    p = p if 0 < p <= m.w.land and m.w.holder[p] == c else m.gather(c)
+    if not p: return f"{m.name(c)} holds no land"
+    if len(m.units(c)) + n > 3000: return "3 000 brigades are the most"
+    for _ in range(n): m.welcome(m.add(c, kind, p, 1., 1.))
+@power(a_land, whole(0, 5))
+def admin_install(m, c, j): m.take_power(c, j, "order")
+@power(a_land, words_, yes_no)
+def admin_member(m, c, name, on):
+    b = next((b for b in m.blocs if b["name"] == name), None); need(b is not None and on != (c in b["who"])); (m.force_in if on else m.force_out)(c, b)
+@power(a_land, yes_no)
+def admin_friend(m, c, on): need(c != m.me and on != bool(m.pact[c, m.me]) and m.lord[c] != m.me and m.lord[m.me] != c); m.force_pact(c, on)
+@power(a_land)
+def admin_puppet(m, c): need(c != m.me and m.lord[c] != m.me); m.force_puppet(c)
+@power(a_land)
+def admin_release(m, c): need(m.lord[c]); m.say(f"{m.name(c)} is no longer a puppet of {m.name(int(m.lord[c]))}", m.seat[c], {c: True}); m.set_free(c)
 @order()
 def to_front(m): m.to_front()
 @order()
@@ -2075,6 +2202,7 @@ def answer(m, kind, who, yes):                             # your answer to a qu
     elif kind == "invite": b = m.bloc(who); return m.join_bloc(me, b) if yes and b else no("does not join your alliance")
     elif kind == "freedom": return m.release(who) if yes else m.to(who, f"{m.name(me)} does not let you go", m.seat[me], False)
     elif kind in ("war", "follow") and yes: m.to_front()
+    elif kind == "nato" and yes: b = m.nato(); need(b is not None and me in b["who"]); m.go_away(me, b); m.friendly(); m.say(f"{m.name(me)} leaves NATO", m.seat[me], None)
     return None
 
 # ---------------------------------------------------------------- shaders
@@ -2121,7 +2249,7 @@ void main(){ ivec2 c = ivec2(gl_FragCoord.xy) * 2; vec4 s = vec4(0); vec2 uv = g
   o = s / 4.; }"""
 
 GLOBE = LOOK + """
-uniform vec3 uEye, uF, uU, uR, uSun; uniform vec2 uView; uniform float uTan, uC, uPx, uKm, uFar, uNight, uNames; uniform int uMode; uniform uint uHover, uPick, uPickLand;
+uniform vec3 uEye, uF, uU, uR, uSun; uniform vec2 uView; uniform float uTan, uC, uPx, uKm, uFar, uNight, uNames, uAurora, uBlack, uTime; uniform int uMode; uniform uint uHover, uPick, uPickLand;
 uniform sampler2D uFill, uEdge0, uEdge1, uEdge2, uGround, uRelief, uWater, uLights; in vec2 at; out vec4 o;""" + STRIPE + """
 const float PI = 3.14159265;
 float km(float v){ return v * v * 300.; }
@@ -2184,7 +2312,12 @@ void main(){
   c = mix(c, sea * .72, lW * (1. - landy)); c = mix(c, ink, lP); c = mix(c, ink, lS); c = mix(c, ink, max(lK, 0.)); c = mix(c, ink, lC); c = mix(c, vec3(1., .97, .88), ring);
   // day and night
   float day = smoothstep(-.12, .22, dot(n, uSun)), dark = (1. - day) * uNight; vec3 lights = textureGrad(uLights, uv, ux, uy).rrr * vec3(1., .78, .46);
-  c *= mix(vec3(1), vec3(.27, .31, .42), dark); c += lights * dark * 1.15 * landy; 
+  if (uBlack > 0.) lights *= 1. - uBlack * (.25 + .72 * smoothstep(.2, .75, abs(asin(clamp(n.z, -1., 1.)))));          // the solar storm: the lights go out, more of them far from the equator
+  c *= mix(vec3(1), vec3(.27, .31, .42), dark); c += lights * dark * 1.15 * landy;
+  if (uAurora > 0.){                                      // and northern lights far in the south
+    float m = abs(asin(clamp(dot(n, vec3(.0481, -.1544, .9868)), -1., 1.))), lo = atan(n.y, n.x), edge = 1.16 - .46 * uAurora + .045 * sin(lo * 3. + uTime * .21) + .03 * sin(lo * 8. - uTime * .33);
+    float rays = (.72 + .2 * sin(lo * 61. + 11. * sin(lo * 5. + uTime * .27) + uTime * .5) + .16 * sin(lo * 143. - 17. * sin(lo * 7. - uTime * .2))) * (.72 + .28 * sin(lo * 4. + uTime * .37)), band = exp(-pow((m - edge) / .055, 2.)) + .55 * exp(-pow((m - edge - .15 - .03 * sin(lo * 5. - uTime * .19)) / .04, 2.)), fringe = exp(-pow((m - edge + .075) / .05, 2.));
+    c += (vec3(.10, .95, .48) * band * rays + vec3(.78, .16, .50) * fringe * .6 * (.7 + .3 * rays)) * min(1., uAurora * 1.7) * (.10 + .95 * dark); }
   float face = clamp(-dot(n, d), 0., 1.); c = mix(c, vec3(.42, .6, .86) * mix(.25, 1., day), pow(1. - face, 3.5) * .55);
   o = vec4(mix(sky, c, cover), cover); }"""
 
@@ -2282,6 +2415,7 @@ class Painter:
         for (x0, y0, x1, y1), mx, my, b in boxes:
             for sh in scissors(f, x0 - 1, y0 - 1, x1 + 2, y1 + 2): self.quad["fill"].render(vertices=3)
         self.smooth(self.edge[0]); self.smooth(self.fill); w.dirty = rest; self.done = None if rest else w.version       # a whole country changes colour within a few pictures
+    sky = 0., 0., 0.                                       # the solar storm: northern lights, broken power grids, and a clock for the shimmer
     def set_names(self, data, atlas):
         self.atlas = atlas; self.names = [self.ctx.vertex_array(self.p["name"], [(self.ctx.buffer(d.astype("f4").tobytes()), "3f 2f 4f 3f 3f", "pos", "uv", "col", "mid", "rule")]) if len(d) else None for d in data]
     def draw(self, target, cam, sun, hover=0, pick=0, pick_land=0, names=True, night=True):
@@ -2300,7 +2434,7 @@ class Painter:
         self.bind(p, uMap=self.map, uProv=self.prov, uColor=self.color, uFill=self.fill, uEdge0=self.edge[0], uEdge1=self.edge[1], uEdge2=self.edge[2], uGround=t["ground"], uRelief=t["relief"], uWater=self.water, uLights=t["night"])
         far = ease(.25, 1.6, cam.height)
         self.set(p, uSize=(self.w.W, self.w.H), uEye=tuple(cam.eye), uF=tuple(cam.f), uU=tuple(cam.u), uR=tuple(cam.r), uSun=tuple(sun), uView=(cam.w, cam.h), uTan=math.tan(FOV / 2), uC=float(cam.eye @ cam.eye - 1), uPx=2 * math.tan(FOV / 2) / cam.h,
-                 uKm=self.w.radius, uFar=far, uNight=(.28 + .6 * far) if night else 0., uMode=self.mode, uHover=hover, uPick=pick, uPickLand=pick_land); self.quad["globe"].render(vertices=3)
+                 uKm=self.w.radius, uFar=far, uNight=(.28 + .6 * far) if night else 0., uAurora=self.sky[0], uBlack=self.sky[1], uTime=self.sky[2], uMode=self.mode, uHover=hover, uPick=pick, uPickLand=pick_land); self.quad["globe"].render(vertices=3)
         if self.names:
             ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA; p = self.p["name"]; self.bind(p, uAtlas=self.atlas)
             for i, v in enumerate(self.names):
@@ -2582,7 +2716,7 @@ class Sheet:
         self.ops.append(draw)
     def buttons(self, items):                              # some buttons next to each other
         k = self.k; w = (self.r - self.l - 8 * k * (len(items) - 1)) / len(items)
-        for i, (s, act, on) in enumerate(items): self.small(s, self.l + i * (w + 8 * k), self.y, w, act, on, 34)
+        for i, q in enumerate(items): q and self.small(q[0], self.l + i * (w + 8 * k), self.y, w, q[1], q[2], 34)          # None: an empty place
         self.y += 42 * k
     def main(self, s, act, main=True): y = self.y; self.ops.append(lambda: self.g.wide(s, self.l, y, self.r - self.l, act, main)); self.y += 52 * self.k
     def step(self, a, b, down, up): k = self.k; self.put(a, self.l, self.y + 3 * k, 17, INK); self.small("−", self.r - 122 * k, self.y, 30 * k, down); self.put(b, self.r - 61 * k, self.y + 3 * k, 17, INK, True, .5); self.small("+", self.r - 30 * k, self.y, 30 * k, up); self.y += 36 * k
@@ -2654,7 +2788,7 @@ class Line:
 # what travels. Brigades: every value of class Sim's table u. World: tables of the map and of all countries, OFTEN whenever they change, DAILY at most once a second. OWN: figures that only matter to the player of that country
 BRIGADES = dict(owner="<i2", kind="i1", loc="<i4", nxt="<i4", prog="<i4", need="<f4", str="<i2", ready="<i2", dug="<i2", sup="<i2", job="i1", back="i1", alive="i1", num="<i4", fought="<i4", army="<i2")
 OFTEN = dict(holder="<i2", owner="<i2", fort="<f4", S="<f4", room="<i2", pact="i1", guard="i1", lord="<i2", duty="i1", since="<i4", seat="<i4", gov="i1", lone="i1", top="i1", wise="i1", steps="i1", helps="i1", paid="i1", via="i1", service="i1", spend="i1", vote="<i4", moved="<i4")
-DAILY = dict(money="<f4", tax="<f4", support="<f4", people="<f8", gdp="<f4", party="<f4", unrest="<f4", trust="<f4", brain="<f8", solo="<f8", gave="<f8", gain="<f4", run="<f4", team="<f4", fear="<f4", temper="<f4", P="<f4", price="<f4", loyal="<f4", Fac="<f4", Pow="<f4", Dat="<f4", dues="<f4", rel="i1")
+DAILY = dict(money="<f4", tax="<f4", support="<f4", people="<f8", gdp="<f4", party="<f4", unrest="<f4", trust="<f4", brain="<f8", solo="<f8", gave="<f8", gain="<f4", run="<f4", team="<f4", fear="<f4", temper="<f4", P="<f4", price="<f4", loyal="<f4", Fac="<f4", Pow="<f4", Dat="<f4", dues="<f4", dark="<f4", rel="i1")
 OWN = ("stock", "pool", "share", "goal", "mix", "lost", "other", "aid", "bill", "made", "lack", "interest", "advert", "serving", "load", "need", "bought", "sold", "got", "power", "eff", "wages", "services", "trade", "arms", "strike", "grief", "level", "Out", "owned", "old", "bond", "mood", "rel", "money", "tax", "support", "party")
 WIDE = dict(stock=5, mix=5, made=5, lack=5, need=3, bought=3, sold=3, got=3, Out=3, party=6)
 DAILY.update({"mods." + k: "<f4" for k in LASTING}); TYPES = {**{"u." + k: v for k, v in BRIGADES.items()}, **OFTEN, **DAILY, "own": "<f4"}
@@ -2681,7 +2815,7 @@ def change(key, old, new):                                 # what is different n
 
 class Peer:
     """A friend, seen from the host."""
-    def __init__(self, line): self.line, self.who, self.c, self.stage, self.since, self.bucket, self.talked, self.ping = line, "", 0, "new", time.monotonic(), 60., 6., 0; self.fresh()
+    def __init__(self, line): self.line, self.who, self.c, self.stage, self.since, self.bucket, self.talked, self.ping = line, "", 0, "new", time.monotonic(), 60., 6., 0; self.dare = os.urandom(32).hex(); self.boss = self.shown = False; self.fresh()
     def fresh(self): self.own, self.said, self.routes, self.heard_ = None, {}, {}, 0
 class Host:
     guest = False
@@ -2771,7 +2905,8 @@ class Host:
             if len(self.people) >= MOST: self.drop(p, f"The game is full. {MOST} players are the most."); return
             who = clean_name(q.get("who")) or "Friend"; names = {v[1] for v in self.people}; n = 2
             while who in names: who = f"{clean_name(q.get('who'))[:13] or 'Friend'} {n}"; n += 1
-            p.who, p.stage = who, "look"; self.update(time.monotonic(), True); p.line.tell("welcome", who=who, chats=self.chats[-20:]); p.line.put(1, self.whole()); self.chat(f"{who} has joined"); self.list_people(); return
+            p.who, p.stage = who, "look"; self.update(time.monotonic(), True); p.line.tell("welcome", who=who, chats=self.chats[-20:], dare=p.dare); p.line.put(1, self.whole()); self.chat(f"{who} has joined"); self.list_people(); return
+        if k == "admin": p.boss = solved(p.dare, q.get("v")); p.dare = ""; p.boss and p.line.tell("admin"); return
         if k == "ping": p.line.tell("pong", t=q.get("t")); p.ping = min(9999, max(0, int(q.get("ms", 0)))); return
         if k == "chat":
             if p.talked >= 1: p.talked -= 1; self.chat(str(q.get("text")), p.who, p.c)
@@ -2782,14 +2917,18 @@ class Host:
             p.bucket -= 1; r = "Too many orders at once"
             if p.bucket > 0:
                 try:
-                    with m.sit(p.c): r = plain_(obey(m, q["n"], q["a"]))
+                    with m.sit(p.c): r = plain_(obey(m, q["n"], q["a"], p.boss))
+                    q["n"] in ADMIN_ORDERS and self.reveal(p, p.who)
                 except (Wrong, KeyError, TypeError): r = "That is not possible now"
                 except Exception as err: print(f"The order {str(q.get('n'))[:20]} of {p.who} failed: {type(err).__name__}: {err}"); r = "That did not work"
             self.update(time.monotonic(), True); self.g.after(); p.line.tell("re", id=q.get("id"), r=r)
+    shown = False
+    def reveal(self, p, who):                              # nobody has to wonder where an army came from: said once in every game
+        if not p.shown: p.shown = True; self.chat(f"{who} uses admin powers")
     # ---- telling everybody what has changed
     def head(self): t = self.g.clock; return dict(t=int(self.m.t), p=round(t.part, 3), s=t.speed, stop=bool(t.paused), wait=self.wait)
     def words(self, all_=False, daily=True):               # the parts of the world that are not tables
-        m = self.m; d = dict(n=m.n, cap=len(m.u["owner"]), ahead=int(m.ahead), seats=[[int(q.c), q.who] for q in m.seats if q.c], battles=[[int(p), *map(int, b[:2]), round(b[2], 1), round(b[3], 1), *map(int, b[4:])] for p, b in m.battles.items()], crises=[[int(v) for v in q] for q in m.crises], blocs=[{k: v for k, v in b.items()} for b in m.blocs], wars=[[q["a"], q["d"], q["start"]] for q in m.wars])
+        m = self.m; d = dict(n=m.n, cap=len(m.u["owner"]), ahead=int(m.ahead), seats=[[int(q.c), q.who] for q in m.seats if q.c], battles=[[int(p), *map(int, b[:2]), round(b[2], 1), round(b[3], 1), *map(int, b[4:])] for p, b in m.battles.items()], crises=[[int(v) for v in q] for q in m.crises], blocs=[{k: v for k, v in b.items()} for b in m.blocs], quick=sorted(int(c) for c in m.quick), wars=[[q["a"], q["d"], q["start"]] for q in m.wars], storm=m.storm)
         if daily: d.update(now={int(c): [q[0], int(q[1]), 0] for c, q in m.now.items()}, past=m.past, moves=[[int(q["moved"]), int(q["took"])] for q in m.wars])
         if all_: return d
         out = {}
@@ -2836,7 +2975,7 @@ def trees_sign():
 
 class Guest:
     """You play in the world of a friend: this keeps the copy of it."""
-    guest = True
+    guest, boss = True, False
     def __init__(self, game, address, who, port=None):
         port = port or PORT; self.g, self.who, self.address = game, who, address; self.line = None; self.stage = "call"; self.why = ""; self.start = self.pinged = self.fresh_ = time.monotonic(); self.people, self.absent, self.chats, self.waiting, self.n, self.ping, self.wait, self.T = [], [], [], {}, 0, 0, "", 0; self.prog = self.fought = None; self.own = None; self.c = 0; self.off = 0.
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM); self.sock.setblocking(False)
@@ -2877,7 +3016,8 @@ class Guest:
     def hear(self, q):
         k, g = q["k"], self.g
         if k == "bye": self.lose(str(q["why"])[:300])
-        elif k == "welcome": self.who = q["who"]; self.chats = q["chats"]; self.stage = "load"
+        elif k == "welcome": self.who = q["who"]; self.chats = q["chats"]; self.stage = "load"; g.key and self.line.tell("admin", v=solve(str(q["dare"])[:64], g.key))
+        elif k == "admin": self.boss = True
         elif k == "people": self.people, self.absent = q["now"], q["away"]
         elif k == "chat": self.chats = (self.chats + [q["q"]])[-40:]; g.chatted(*q["q"])
         elif k == "note": g.say(str(q["text"]))
@@ -2901,6 +3041,8 @@ class Guest:
         if "n" in J: m.n = int(J["n"])
         if "seats" in J: m.seats = [m.at] + [Seat(int(c), str(who)) for c, who in J["seats"] if c != m.me]; m.count_seats()
         if "blocs" in J: m.blocs = J["blocs"]
+        if "storm" in J: m.storm = J["storm"]
+        if "quick" in J: m.quick = set(J["quick"])
         if "wars" in J: m.wars = [dict(a=a, d=d, start=s, moved=s, took=0, mark=[s, 0]) for a, d, s in J["wars"]]
         if "moves" in J: [q.update(moved=a, took=b) for q, (a, b) in zip(m.wars, J["moves"])]
         if "crises" in J: m.crises = J["crises"]
@@ -2996,7 +3138,42 @@ class Game:
         self.facts = None; self.stage = "pick"; self.country = self.chosen = 0; self.clock = Clock(); self.trip = None; self.settle = 0.; self.search = ""; self.scroll = 0; self.sure = False; self.note = ("", 0.); self.time = 0.; self.card_facts = None; self.saves = read_saves(self.w)
         self.w.dirty = []; self.sim = Sim(self.w); self.fresh = True; self.tab = None; self.aim = None; self.sel = []; self.stacks = []; self.plan = None; self.resort = False; self.lines = {}; self.shown = None; self.namer = None; self.ghost = (None, None); self.askwar = 0; self.scrap = False; self.feed = []; self.heard = 0; self.named = 0.; self.boxing = None; self.lastclick = (0., None); self.daynow = -1; self.oldmode = None; self.writing = None; self.answer = ""
         self.order = sorted(range(1, len(self.w.countries)), key=lambda i: plain(self.w.countries[i]["name"])); self.words = {i: plain(self.w.countries[i]["name"]) + " " + ALIASES.get(self.w.countries[i]["name"], "") for i in self.order}
-        tidy()
+        self.key = read_key(); tidy()
+    # ---- the admin menu
+    key, admin, adminpage, newkind, newmany = None, False, 0, 0, 5
+    @property
+    def boss(self): return self.key is not None and (not self.away or self.net.boss)          # may you use admin powers here?
+    def toggle_admin(self):
+        if self.field == "amount": self.field = None
+        self.admin = self.boss and self.stage == "play" and not self.admin
+    def admin_for(self): p = self.pick; c = int(self.w.owner[p]) if p and self.w.kind[p] == 1 else 0; return c if c and self.sim.exists[c] else self.country          # the country the menu is about
+    def rule_over(self, name, *a):
+        def then(why): why and self.say(why); self.facts = None; self.stage == "play" and self.after(); self.tint() and self.p.redraw()
+        self.do(name, *a, then=then)
+    def pay(self):                                         # the amount in the field
+        try: v = float(self.texts.get("amount", "").replace(" ", "").replace(",", ".").replace("−", "-"))
+        except ValueError: v = 0.
+        if not .001 <= abs(v) <= 1e6: self.say("Write a number of billions, for example 25"); return
+        self.rule_over("admin_give_money", self.admin_for(), round(v * 1000)); self.texts["amount"] = ""
+    def admin_sheet(self):
+        m, w, k, me, ui = self.sim, self.w, self.ui.k, self.country, self.ui; c = self.admin_for(); name = m.name(c); s = Sheet(self, self.cam.w - (354 + 342 * (self.friends or bool(self.sel))) * k, 88 * k, 334); do = self.rule_over
+        s.title(name, w.countries[c]["tag"]); s.para("Everything here is for this country. Click another one on the globe to choose it." if c == me else "Everything here is for this country."); s.gap(4)
+        if c != me: s.buttons([(f"Back to {m.name(me)}", lambda: self.choose(0), False)])
+        s.buttons([(a, lambda i=i: setattr(self, "adminpage", i), self.adminpage == i) for i, a in enumerate(("Money and army", "Politics"))]); lines = lambda items, n: [s.buttons(items[i:i + n] + [None] * (n - len(items[i:i + n]))) for i in range(0, len(items), n)]
+        if self.adminpage == 0:
+            s.head(f"Money: {cash(m.money[c])}"); s.buttons([(a, lambda v=v: do("admin_give_money", c, v), False) for a, v in (("+$10 bn", 10 ** 4), ("+$100 bn", 10 ** 5), ("+$1 tn", 10 ** 6))]); s.entry("amount", "Any amount in billions, −5 takes away"); s.buttons([("Give this amount", self.pay, False)])
+            s.head("Building and training"); on = c in m.quick; s.buttons([("Normal", lambda: on and do("admin_at_once", c, False), not on), ("Ready at once", lambda: on or do("admin_at_once", c, True), on)])
+            s.head("New brigades"); lines([(a, lambda i=i: setattr(self, "newkind", i), self.newkind == i) for i, a in enumerate(KINDS)], 3); s.buttons([(str(n), lambda n=n: setattr(self, "newmany", n), self.newmany == n) for n in (1, 5, 10, 25)])
+            p = self.pick; p = p if p and w.kind[p] == 1 and w.holder[p] == c else 0; s.main(f"Create {many(self.newmany, 'brigade')}", lambda: do("admin_create", c, self.newkind, self.newmany, p)); s.para(f"They appear in {w.place(p) or w.states[w.state[p]][0]}." if p else "They appear in the capital. Click a province of this country to choose another place.")
+        else:
+            s.head("Government"); lines([(a, lambda i=i: m.gov[c] == i or do("admin_install", c, i), m.gov[c] == i) for i, (a, _) in enumerate(GOVS)], 3)
+            s.head("Alliances"); mine = m.bloc(c); B = sorted(m.blocs, key=lambda b: (b is not mine, -len(b["who"])))[:12]; s.para("Click one to put this country into it. Click its own one to throw it out." if B else "There are no alliances with a name now."); s.gap(4)
+            lines([(ui.cut(b["name"], 17, 134 * k), lambda b=b: do("admin_member", c, b["name"], b is not mine), b is mine) for b in B], 2); both = mine and me in mine["who"]
+            if c != me and not both and not m.lord[c] and not m.lord[me]: on = bool(m.pact[c, me]); s.buttons([("End the alliance with you" if on else "Make an alliance with you", lambda: do("admin_friend", c, not on), on)])
+            if c != me or m.lord[c]: s.head("Puppet")
+            if m.lord[c]: s.para(f"This country is a puppet of {m.name(int(m.lord[c]))}."); s.gap(4); s.buttons([("Set free", lambda: do("admin_release", c), False)])
+            if c != me and m.lord[c] != me: s.main("Make it my puppet", lambda: do("admin_puppet", c))
+        s.end(self.toggle_admin)
     _sel, lead = [], 0
     @property
     def sel(self): return self._sel                        # the chosen brigades; lead is the army when they are exactly one whole army
@@ -3030,7 +3207,7 @@ class Game:
     def chatted(self, who, text, c): self.stage == "play" and self.hear(self.ui.cut(self.ui.known(f"{who}: {text}" if who else text), 17, 560 * self.ui.k), int(self.sim.seat[c]) if c else 0, None)
     def player(self, c): return next((q[1] for q in self.net.people if q[2] == c), "") if self.net and c else ""
     def go_back(self, why=""):                             # the game of a friend is over for you
-        self.net and self.net.close(); self.net = None; self.friends = False; self.close_tab(); self.stage, self.pick, self.menu, self.sel, self.country, self.chosen = "pick", 0, False, [], 0, 0; self.mode(self.look_ if self.look_ < 3 else 0); self.w.reset(); self.sim = Sim(self.w, seed=int(time.time()) & 0xffff); self.fresh = True; self.saves = read_saves(self.w); self.card_facts = None; self.tint() and self.p.redraw(); self.clock = Clock(); self.open_lobby(); self.noted = why
+        self.net and self.net.close(); self.net = None; self.friends = self.admin = False; self.close_tab(); self.stage, self.pick, self.menu, self.sel, self.country, self.chosen = "pick", 0, False, [], 0, 0; self.mode(self.look_ if self.look_ < 3 else 0); self.w.reset(); self.sim = Sim(self.w, seed=int(time.time()) & 0xffff); self.fresh = True; self.saves = read_saves(self.w); self.card_facts = None; self.tint() and self.p.redraw(); self.clock = Clock(); self.open_lobby(); self.noted = why
     def arrive(self, country):                             # you take over a country in a world that is already running
         self.close_lobby(); self.settle_in(country); self.fly(country); self.say(f"You lead {self.sim.name(country)} now")
     # ---- choosing a country, starting, leaving
@@ -3098,14 +3275,14 @@ class Game:
     def do(self, name, *a, then=None):                     # every order you give goes through here. then: what to do with the answer, which takes a moment when a friend hosts
         a = [plain_(v) for v in a]
         if self.net and self.net.guest: self.net.order(name, a, then); return None
-        try: r = obey(self.sim, name, a)
+        try: r = obey(self.sim, name, a, self.boss); self.net and name in ADMIN_ORDERS and self.net.reveal(self.net, self.sim.at.who)
         except Wrong: r = "That is not possible now"
         self.net and self.net.hurry(); then and then(r); return r
     net = None                                             # playing together: a Host or a Guest
     def write_in(self, what, text=None):
         self.field = what; self.texts = dict(self.texts)
         if text is not None: self.texts[what] = text
-    def writes(self, text): self.texts[self.field] = (self.texts.get(self.field, "") + "".join(c for c in text if c.isprintable()))[:{"chat": 160, "name": 16, "address": 15}.get(self.field, 28)]
+    def writes(self, text): self.texts[self.field] = (self.texts.get(self.field, "") + "".join(c for c in text if c.isprintable()))[:{"chat": 160, "name": 16, "address": 15, "amount": 12}.get(self.field, 28)]
     def rub(self): self.texts[self.field] = self.texts.get(self.field, "")[:-1]
     def written(self):                                     # Enter in a field
         what, self.field = self.field, None
@@ -3113,6 +3290,7 @@ class Game:
         elif what == "name" and self.stage == "play": self.let_in()
         elif what == "chat": self.net and self.net.say(self.texts.get("chat", "")); self.texts["chat"] = ""
         elif what == "address": self.join(self.texts["address"])
+        elif what == "amount": self.pay()
     def start_bloc(self): self.field = None; self.deal("Now click a country on the globe to invite it", "found", self.texts.get("bloc", ""))
     def typed(self, text): self.search = (self.search + "".join(c for c in text if c.isalpha() or c in " '-.")).lstrip()[:30]; self.scroll = 0
     def found(self): q = plain(self.search); return sorted((i for i in self.order if any((" " + self.words[i]).find(k + q) >= 0 for k in " -")), key=lambda i: not self.words[i].startswith(q))
@@ -3127,6 +3305,7 @@ class Game:
         elif self.stage == "play" and (self.sel or self.lead): self.sel = []
         elif self.stage == "play" and self.tab: self.close_tab()
         elif self.stage == "play" and self.friends: self.friends = False
+        elif self.stage == "play" and self.admin: self.admin = False
         elif self.stage == "pick" and self.search: self.search = ""; self.scroll = 0
         elif self.stage == "pick" and self.chosen: self.select(0)
         elif self.pick: self.choose(0)
@@ -3179,7 +3358,8 @@ class Game:
             if t[0] >= 1: self.trip = None
         if abs(math.log(self.goal / c.height)) > 1e-4:
             c.height *= math.exp(math.log(self.goal / c.height) * (1 - math.exp(-dt * 11))); c.update()
-            if self.anchor and self.anchor[0] is not None and self.drag is None: c.hold(*self.anchor)
+            d = self.drag; h = self.anchor if not d else (d["point"], *self.mouse) if d["far"] and not d["box"] and d["draw"] is None else None          # what you hold stays under the cursor
+            if h and h[0] is not None and c.hit(*h[1:]) is not None and abs(latlon(h[0])[0]) < 78: c.hold(*h)
         rate = 62 * min(c.height, 1.1) * dt; k = set(keys); dx = ("right" in k) - ("left" in k); dy = ("up" in k) - ("down" in k)
         if dx or dy: c.lon += dx * rate / max(.25, math.cos(math.radians(c.lat))); c.lat += dy * rate; c.update(); self.anchor = self.trip = None; self.spin[:] = 0
         if self.drag is None and abs(self.spin).max() > .02: c.lat += self.spin[0] * dt; c.lon += self.spin[1] * dt; self.spin *= math.exp(-dt * 6); c.update()
@@ -3234,6 +3414,7 @@ class Game:
         if not d: return
         if not d["far"] and math.hypot(x - d["at"][0], y - d["at"][1]) > 5 * self.ui.k: d["far"] = True; self.trip = None
         if not d["far"] or d["box"]: return
+        self.anchor = None
         if d["draw"] is not None:
             p = self.cam.hit(x, y); [d["draw"].append(q) for q in ((d["point"], p) if not d["draw"] else (p,)) if q is not None]; return
         c = self.cam; la, lo = c.lat, c.lon
@@ -3491,8 +3672,8 @@ class Game:
         hot = m.danger() if not m.fallen else []
         if hot: a, b, left = hot[0]; t_ = f"{m.name(a)} prepares to attack"; e = f"about {many(max(1, left), 'day')} left"; W = max(ui.width(t_, 18, True), ui.width(e, 15)) + 31 * k; over = x <= mx < x + W and y <= my < y + h; ui.box(x + 7 * k, y, W, h, OVER if over else PANEL, .95); ui.box(x + 7 * k, y, 3 * k, h, RED); ui.text(e, x + 23 * k, y + 7 * k, 15, DIM); ui.text(t_, x + 23 * k, y + 26 * k, 18, RED, True); self.hot.append(((x + 7 * k, y, W, h), lambda: self.about(a)))
         if m.talk: return self.watch_clock(x, y, h)
-        x = 20 * k; bh = 38 * k; tabs = ("World",) if m.fallen else TABS; X = [x]; [X.append(X[-1] + ui.width(a, 18, True) + 26 * k) for a in tabs]; ui.box(x, 86 * k, X[-1] - x, bh, PANEL, .95)
-        for i, a in enumerate(tabs): self.button(a, X[i], 86 * k, X[i + 1] - X[i], bh, lambda a=a: self.open(a), self.tab == a)
+        x = 20 * k; bh = 38 * k; tabs = ("World",) if m.fallen else TABS + ("Admin",) * self.boss; X = [x]; [X.append(X[-1] + ui.width(a, 18, True) + 26 * k) for a in tabs]; ui.box(x, 86 * k, X[-1] - x, bh, PANEL, .95)
+        for i, a in enumerate(tabs): self.button(a, X[i], 86 * k, X[i + 1] - X[i], bh, lambda a=a: self.toggle_admin() if a == "Admin" else self.open(a), self.admin if a == "Admin" else self.tab == a)
         if not m.fallen:                                   # what your government works on
             x = X[-1] + 8 * k; y2 = 86 * k; q = m.now.get(me); q = q if q and q[0] in m.tree(me)["focus"] else None; a = m.tree(me)["focus"][q[0]]["name"] if q else "Choose a focus"; b = many(q[1], "day") if q else ""; v = ui.width(a, 18, True); pic = 62 * k if q else 0; W = v + (ui.width(b, 16) + 10 * k if b else 0) + 28 * k + pic; over = x <= mx < x + W and y2 <= my < y2 + bh; ui.box(x, y2, W, bh, OVER if over else PANEL, .95); q and ui.picture(m.tree(me)["focus"][q[0]]["pic"], x, y2, pic, bh); ui.text(a, x + pic + 14 * k, y2 + 7.5 * k, 18, INK if q else BRASS, True)
             if q: ui.text(b, x + pic + 24 * k + v, y2 + 9 * k, 16, DIM); f = max(0, 1 - q[1] / m.days_of(me, m.tree(me)["focus"][q[0]])); ui.box(x, y2 + bh - 3 * k, W, 3 * k, LINE); ui.box(x, y2 + bh - 3 * k, W * f, 3 * k, BRASS)
@@ -3511,12 +3692,12 @@ class Game:
         if t.paused: ui.text("Paused", x + W - 14 * k, y + 31 * k, 17, BRASS, side=1)
     def frame(self):
         ui, c = self.ui, self.cam; k = ui.k; self.hot = []; ui.start(); w = self.w; pl = (int(w.holder[self.pick]) if self.pick else 0) if self.stage == "play" else self.chosen
-        self.p.draw(self.target, c, self.sun, self.hover if w.kind[self.hover] == 1 or c.height < .6 else 0, self.pick, pl, self.set["names"], self.set["night"]); self.cities(); self.look_ == 5 and self.halls_there(); self.stacks = []
+        self.p.sky = self.storm_sky(); self.p.draw(self.target, c, self.sun, self.hover if w.kind[self.hover] == 1 or c.height < .6 else 0, self.pick, pl, self.set["names"], self.set["night"]); self.cities(); self.look_ == 5 and self.halls_there(); self.stacks = []
         if self.stage == "play": self.troops()
         if self.stage == "pick": (self.lobby_sheet() if self.lobby else (self.start_panel(), self.card()))
         elif self.sim.talk: self.bars(); self.newsfeed(); self.peace()
         elif self.tab == "Focus": self.focus_tree(); self.bars(); self.questions()
-        else: self.panel(); self.sheets(); (self.friends_sheet() if self.net else self.doors_sheet()) if self.friends else self.brigades(); self.bars(); m = self.sim; m.fallen or self.cards(); self.newsfeed()
+        else: self.panel(); self.sheets(); (self.friends_sheet() if self.net else self.doors_sheet()) if self.friends else self.brigades(); m = self.sim; self.admin and self.boss and not m.fallen and self.admin_sheet(); self.bars(); m.fallen or self.cards(); self.newsfeed()
         modes = () if self.stage == "play" and self.tab == "Focus" else MODES if self.stage == "play" else MODES[:3]; bw, bh = 108 * k, 40 * k; x = c.w - 20 * k - bw * len(modes); y = c.h - 20 * k - bh; modes and ui.box(x, y, bw * len(modes), bh, PANEL, .95)
         if self.look_ >= 3 and self.stage == "play" and modes:       # what the colours of this map mean
             key = list(GOVS) if self.look_ == 4 else [*CONTINENTS, ("On its own", LONECOL), ("No data center", (52, 58, 66))] if self.look_ == 5 else [("War", WARCOL), *((t, FEEL[i]) for i, t in enumerate(("Edge of war", "Hostile", "Cold", "Neutral", "Friendly", "Close"))), ("Ally", ALLYCOL)]; lw = bw * len(modes) / 4; lh = 24 * k; top = y - 12 * k - lh * 2 - 12 * k; ui.box(x, top, bw * len(modes), lh * 2 + 12 * k, PANEL, .95)
@@ -3694,6 +3875,10 @@ class Game:
         if self.drag and self.drag["box"] and self.drag["far"]:
             (x0, y0), (x1, y1) = self.drag["at"], self.mouse
             for q in ((x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0)): ui.line(*q, 2 * k, BRASS)
+    def storm_sky(self):                                   # how bright the northern lights are, and how much of the lights below is out
+        m = self.sim; q = m.storm
+        if self.stage != "play" or not q.get("at"): return 0., 0., 0.
+        d = (self.clock.hours + self.clock.part - q["at"]) / 24; return float(np.interp(d, (-3, 0, 12, 60), (0, 1, 1, 0))), float(min(1, m.dark.max() / .5)) if q["hit"] else 0., self.time % 6000
     def newsfeed(self):                                    # what just happened, bottom left; a click flies there
         ui, k, c = self.ui, self.ui.k, self.cam; self.feed = [q for q in self.feed if q[3] > self.time]; y = c.h - 20 * k - (0 if self.sim.talk or self.sim.fallen else 66 * k); top = y - 34 * k * min(5, len(self.feed)); left = max([20 * k] + [b + 8 * k for a, b, v in self.walls if v > top and a < c.w - 400 * k]); self.walls = []          # beside a tall panel, never on top of it
         for text, prov, good, until, times in reversed(self.feed[-5:]):
@@ -3715,6 +3900,14 @@ class Game:
             left = next(v[2] for v in m.crises if v[0] == who and v[1] == me); s.title(f"{name} prepares to attack you", w.countries[who]["tag"]); s.para(f"The attack could come in about {left} days. They only dare it if they believe they can win."); s.para("A stronger army, an ally or better relations can still stop them.", INK, 17); s.row("Their army", many(len(m.units(who)), "brigade")); s.row("Your army", many(len(m.units(me)), "brigade")); s.gap(); s.buttons([("Show their country", lambda: done(lambda: self.about(who)), True), ("Close", lambda: done(), False)])
         elif q["kind"] == "enter": s.title(f"{name} wants to join {m.bloc(me)['name']}", w.countries[who]["tag"]); s.para("All members would help them, and they would help all members."); s.row("Relations", self.feel(who)[0], self.feel(who)[1]); s.row("Their army", many(len(m.units(who)), "brigade")); s.gap(); s.buttons([("Accept", lambda: first(True), True), ("Refuse", lambda: first(False), False)])
         elif q["kind"] == "invite": b = m.bloc(who); s.title(f"{name} invites you to {b['name']}", w.countries[who]["tag"]); s.para("All members help each other when somebody attacks."); s.row("Members", ", ".join(sorted(m.name(c) for c in b["who"])[:7]) + (f" and {len(b['who']) - 7} more" if len(b["who"]) > 7 else "")); s.gap(); s.buttons([("Join them", lambda: first(True), True), ("Refuse", lambda: first(False), False)])
+        elif q["kind"] == "storm":
+            s.picture("pylon", 150); s.title("A solar storm hits the Earth", w.countries[me]["tag"]); s.para("Northern lights shine above Cairo and Mexico City, and power grids burn out on every continent. The further from the equator, the worse it is."); s.row("Your power plants", f"{q['n']:.0%} of them are broken", RED, 150); s.row("Repairs", f"take about {REPAIR // 30} months", INK, 150)
+            s.para("Until then your factories and data centers get less power. New power plants help at once."); s.gap(); s.buttons([("See it from space", lambda: done(self.from_space), True), ("Close", lambda: done(), False)])
+        elif q["kind"] == "nato":
+            b = m.nato(); s.picture("links", 150); s.title("NATO is falling apart", w.countries[me]["tag"]); s.para("After the storm nobody wants to share power, food or soldiers any more. Most members are about to leave."); s.para("If you leave too, nobody has to help you, and you are free to choose new friends. If you stay, only a few will be left to help you.", INK, 17); s.gap(); s.buttons([("Leave NATO", lambda: first(True), True), ("Stay", lambda: done(), False)])
+        elif q["kind"] == "shell":
+            left = [c for c in q["left"] if c != me]; s.picture("table", 150); s.title("NATO is only a shell now" if q["left"] else "NATO is gone", w.countries[me]["tag"]); s.para((f"Of {q['n']} members, {len(q['left'])} are left: {listed(['you'] * (me in q['left']) + [m.name(c) for c in left])}. " if q["left"] else "") + "Everybody else stands alone now.")
+            s.para("Whoever attacks one of them no longer has to fight all the others, and starting a war costs only about half as much trust.", INK, 17); s.para(f"Countries look for new friends: relations of {m.enough()} are enough for an alliance now, and small ones will appear. You can start your own in the World panel."); s.gap(); s.buttons([("Open the World panel", lambda: done(lambda: (setattr(self, "pick", 0), self.tab == "World" or self.open("World"))), True), ("Close", lambda: done(), False)])
         elif q["kind"] == "freedom": s.title(f"{name} asks for freedom", w.countries[who]["tag"]); s.para("They are your puppet and want to govern themselves again. If you say yes, relations become better and the world trusts you more."); s.row("They pay you", f"{cash(-min(0, m.dues[who]))} a day"); s.gap(); s.buttons([("Set them free", lambda: first(True), True), ("Say no", lambda: first(False), False)])
         elif q["kind"] == "free": s.title(f"{name} breaks free", w.countries[who]["tag"]); s.para("They were your puppet, and now they want to govern themselves."); s.para("For one year, a war against them costs you only half as much trust.", INK, 17); s.row("Their army", many(len(m.units(who)), "brigade")); s.row("Your army", many(len(m.units(me)), "brigade")); s.gap(); s.buttons([("Let them go", lambda: done(), True), ("Show their country", lambda: done(lambda: self.about(who)), False)])
         elif q["kind"] == "follow": foe = m.name(q["foe"]); s.title(f"{foe} attacks your puppet {name}" if q["own"] else f"You follow {name} into a war", w.countries[who]["tag"]); s.para(f"You lead them, so you are at war with {foe} too." if q["own"] else f"You are their puppet, so you are at war with {foe} now."); s.gap(); s.buttons([("Armies to the front", lambda: first(True), True), ("Close", lambda: done(), False)])
@@ -3727,6 +3920,7 @@ class Game:
             s.gap(); s.buttons([("Continue", lambda: done(), True)])
         elif q["kind"] == "lost": s.title("You lost the war", w.countries[me]["tag"]); s.para(f"You had to give up {many(q['n'], 'state')}. " + "Your country lives on, but most of your army is gone." if q["n"] else "You keep all your land, but most of your army is gone."); q.get("boss") and s.para(f"From now on you are a puppet of {m.name(q['boss'])}: you pay them {DUTY[1][1]:.0%} of your taxes, fight in their wars and make no alliances. In the World panel you can ask for your freedom, or fight for it.", INK, 17); s.gap(); s.buttons([("Close", lambda: done(), True)])
         s.end()
+    def from_space(self): self.close_tab(); self.trip = [0., (self.cam.lat, self.cam.lon, self.cam.height), (46, self.cam.lon, 1.9)]; self.anchor = None; self.spin[:] = 0
     def alone(self, q): a = q["a"] if self.country in q["a"] else q["d"]; return "" if a[0] == self.country else f" {self.sim.name(a[0])} would fight on without you."
     def about(self, c): self.close_tab(); self.tab = "World"; self.askwar = 0; self.answer = ""; self.pick = int(self.sim.seat[c]); self.visit(self.pick, .3)
     def feel(self, c):                                     # how a country feels about you, in words and with a colour
@@ -3813,7 +4007,7 @@ class Game:
                 for v, x, col in ((f"{m.Out[me, j]:.1f}", X[0], INK), (f"{m.need[me, j]:.1f}", X[1], INK), (trade, X[2], INK if trade != "nothing" else DIM), (f"${m.price[j]:.2f} m", X[3], RED if m.price[j] > PRICE[j] * 1.4 else INK)): s.put(v, x, s.y, 17, col, side=1)
                 s.y += 24 * k
             miss = [f"{g.lower()} {(1 - m.got[me, j]) * m.need[me, j]:.1f}" for j, g in enumerate(GOODS) if m.got[me, j] < .995]; miss and s.para("Still missing: " + ", ".join(miss), RED, 17)
-            s.row("Power", f"{big(m.Pow[me])} made, {big(m.load[me])} used", RED if m.power[me] < .99 else INK, 64); s.para("What you lack is bought on the world market, what you have too much of is sold. Enemies do not trade with you."); s.head("Factories that make weapons")
+            s.row("Power", f"{big(m.Pow[me])} made, {big(m.load[me])} used", RED if m.power[me] < .99 else INK, 64); m.dark[me] > .005 and s.para(f"The solar storm broke {max(.01, m.dark[me]):.0%} of your power plants.", RED, 17); s.para("What you lack is bought on the world market, what you have too much of is sold. Enemies do not trade with you."); s.head("Factories that make weapons")
             s.step(f"Now {m.share[me]:.0%}, changes by 1% a day", f"{m.goal[me]:.0%}", lambda: self.do("arms_share", -1), lambda: self.do("arms_share", 1)); s.head("Who serves in the army")
             for i, (a, share, work) in enumerate(SERVICE): s.option(a, f"up to {share * (1 + m.mods['men'][me]):.1%} of the people, factories work at {work:.0%}", m.service[me] == i, lambda i=i: self.do("service", i))
             s.head("Public services"); s.buttons([(a, lambda i=i: self.do("spend", i), m.spend[me] == i) for i, (a, _, _) in enumerate(SPEND)]); v = SPEND[m.spend[me]]; s.para("People get what they are used to." if v[1] == 0 else f"{'Costs' if v[1] > 0 else 'Saves'} {abs(v[1]):.0%} of the taxes, and support goes {'up' if v[2] > 0 else 'down'} by {abs(v[2])} over time.")
@@ -4111,6 +4305,7 @@ def main():
             elif e.type == K.MOUSEBUTTONUP and e.button in (1, 2, 3): game.release(*e.pos)
             elif e.type == K.MOUSEMOTION: game.motion(*e.pos)
             elif e.type == K.MOUSEWHEEL and not game.menu: game.zoom(e.precise_y if hasattr(e, "precise_y") else e.y, *game.mouse)
+            elif e.type == K.KEYDOWN and e.key == K.K_F9 and game.stage == "play" and not game.menu: game.toggle_admin()
             elif e.type == K.TEXTINPUT and game.field: game.writes(e.text)
             elif e.type == K.KEYDOWN and game.field and e.key != K.K_ESCAPE: game.writes(paste()) if e.key == K.K_v and e.mod & K.KMOD_CTRL else game.rub() if e.key == K.K_BACKSPACE else game.written() if e.key in (K.K_RETURN, K.K_KP_ENTER) else None
             elif e.type == K.TEXTINPUT and game.stage == "pick" and not game.menu and not game.lobby: game.typed(e.text)
@@ -4137,9 +4332,9 @@ def headless(size):
 def picture(fbo, size, path): pygame.image.save(pygame.image.frombytes(fbo.read(components=3, alignment=1), size, "RGB", True), path)
 def selftest(part=None):                                  # part: "map", "war", "peace", "army", "focus", "rule", "race", "pact" or everything
     global SAVES; import tempfile; SAVES = tempfile.mkdtemp()                # never touches real saves
-    size = (1920, 1080); bad = []; t = time.time(); ctx, fbo = headless(size); ctx.error; g = Game(ctx, size, fbo); w = g.w; print(f"loading {time.time() - t:.1f} s, graphics card {ctx.info['GL_RENDERER']}")
+    size = (1920, 1080); bad = []; t = time.time(); ctx, fbo = headless(size); ctx.error; g = Game(ctx, size, fbo); g.key = None; w = g.w; print(f"loading {time.time() - t:.1f} s, graphics card {ctx.info['GL_RENDERER']}")
     def check(ok, what): print(("ok    " if ok else "WRONG ") + what); ok or bad.append(what)
-    if part in ("war", "peace", "army", "focus", "rule", "race", "pact", "together"): dict(together=togethertest, pact=pacttest, war=simtest, peace=politest, army=armytest, focus=focustest, rule=ruletest, race=racetest)[part](g, check, {c["name"]: i for i, c in enumerate(w.countries)}, ctx); check(ctx.error == "GL_NO_ERROR", "no graphics error"); print("ALL GOOD" if not bad else f"{len(bad)} WRONG"); return not bad
+    if part in ("war", "peace", "army", "focus", "rule", "race", "pact", "storm", "admin", "together"): dict(together=togethertest, admin=admintest, storm=stormtest, pact=pacttest, war=simtest, peace=politest, army=armytest, focus=focustest, rule=ruletest, race=racetest)[part](g, check, {c["name"]: i for i, c in enumerate(w.countries)}, ctx); check(ctx.error == "GL_NO_ERROR", "no graphics error"); print("ALL GOOD" if not bad else f"{len(bad)} WRONG"); return not bad
     check(ctx.error == "GL_NO_ERROR", "no graphics error while loading"); lead = {w.countries[w.owner[c[5]]]["name"]: c[0] for c in w.cities if c[4]}; check(sum(c[4] for c in w.cities) == len(lead) and (lead["South Africa"], lead["Tanzania"], lead["Burundi"], lead["Bolivia"], lead["Hungary"]) == ("Pretoria", "Dodoma", "Gitega", "Sucre", "Budapest"), f"one right capital each for {len(lead)} countries"); cnt = np.bincount(w.map[::2, ::2].ravel(), minlength=w.n)
     check(int(w.map.min()) >= 1 and int(w.map.max()) < w.n, f"every pixel belongs to a province ({w.land} land, {w.sea} sea, {len(w.lakes)} lakes)")
     seen = np.unique(w.map); check(len(seen) == w.n - 1, "every province is somewhere on the map"); check(abs(w.area[1:].sum() / (4 * math.pi * w.radius ** 2) - 1) < 1e-3, "the provinces add up to the whole planet")
@@ -4149,6 +4344,7 @@ def selftest(part=None):                                  # part: "map", "war", 
     check(rgb["Germany"] == (102, 96, 87) and rgb["Russia"] == (125, 13, 24) and rgb["France"] == (57, 113, 228), "country colours are the HoI4 ones"); simf = next(c for c in w.cities if c[0] == "Simferopol")[5]; check(w.countries[w.owner[simf]]["name"] == "Ukraine" and w.countries[w.holder[simf]]["name"] == "Russia", "Crimea: owned by Ukraine, held by Russia")
     miss = [c["name"] for i, c in enumerate(w.countries) if i and i not in g.letters.placed and (w.holder == i).any()]; check(not miss, f"every country has its name on the map {miss}")
     g.cam.lat, g.cam.lon, g.cam.height = 47.5, 19., .2; g.goal = .2; g.cam.update(); x, y, f = g.cam.screen(unit(np.array([47.5]), np.array([19.05]))); p = g.cam.hit(float(x[0]), float(y[0])); check(f[0] and w.countries[w.owner[w.at(p)]]["name"] == "Hungary", "clicking Budapest on the screen finds Hungary")
+    g.look(47, 19, .6); g.hot = []; g.zoom(2, 1100, 500); g.step(.02); g.motion(1100, 500); g.press(1100, 500); [(g.motion(1100 - 30 * i, 500), g.step(.016)) for i in range(1, 11)]; lon = g.cam.lon; g.release(800, 500); g.spin[:] = 0; [g.step(.016) for _ in range(60)]; check(lon > 21 and abs(wrap(g.cam.lon - lon)) < .01, f"the globe stays where you drag it, also right after zooming ({lon:.1f}, {g.cam.lon:.1f})"); g.look(47, 19, .6)
     a = g.cam.hit(700, 500); g.cam.hold(a, 1000, 620); b = g.cam.hit(1000, 620); check(np.linalg.norm(a - b) < 1e-4, "dragging keeps the same spot under the cursor")
     flags = [c["tag"] for i, c in enumerate(w.countries) if i and c["tag"] not in g.ui.flagat]; check(not flags, f"every country has a flag {flags}"); check(all(n in byname for n in POWERS) and all(n in byname for n in ALIASES), "the great powers and other names match the country list")
     check(byname["Hungary"] == g.found()[0] if g.typed("hung") is None else False, "searching hung finds Hungary first"); g.search = ""; g.typed("usa"); check(g.found()[:1] == [byname["United States"]], "searching usa finds the United States"); g.search = ""; g.typed("1+é"); check(g.search == "é", "digits stay out of the search"); g.search = ""
@@ -4454,9 +4650,46 @@ def racetest(g, check, ix, ctx):                           # data centers, the r
     for _ in range(40): t = time.perf_counter(); g.ui.start(); g.hot = []; g.sheets(); g.ui.data(); T.append(time.perf_counter() - t)
     check(np.median(T) < .006, f"the panel takes {np.median(T) * 1000:.1f} ms a picture"); g.close_tab()
 
+def admintest(g, check, ids, ctx):                        # the admin menu: alone, in the game of a friend, and without the key
+    global LOCK, PORT; keep = LOCK, PORT; LOCK, PORT = int("d8686fa3f7d2e07f8c5cf32e5723d87f07ac30b605fb99b0f46b939fad885ea38d85bced8a19582d932adb8c5ce481b68f96c54b17dc007ab0a1dc14febb5119", 16), 47992; key = int("1555ae73eed1b65a3cbf49262f671447e9bcbb0ca6e8580d8efb301194ed15cf41918fbe969b9e3fd3214561101c3fb2df2465ce9afc07ee7eb4a73b17918f65", 16); w = g.w; de, pl, fr, us, ru, uk, ke, hu, cz = (ids[q] for q in ("Germany", "Poland", "France", "United States", "Russia", "Ukraine", "Kenya", "Hungary", "Czechia"))
+    def tap(q, label, field=False):                        # a real click on the button with these words
+        at = []; old = q.ui.text; q.ui.text = lambda t, x, y, px, *a, **b: (str(t) == label and at.append((x, y + 6 * q.ui.k)), old(t, x, y, px, *a, **b))[1]; q.frame(); q.ui.text = old
+        if not at: return False
+        q.motion(*at[-1]); q.press(*at[-1]); q.release(*at[-1]); return True
+    def fresh(who, seed=5): g.stage = "pick"; w.reset(); g.sim = Sim(w, seed); g.fresh = True; g.begin(who); g.trip = None; g.settle = 0; g.frame(); return g.sim
+    def at(p): g.pick == p or g.choose(p)                  # a second click on the same place would close it
+    g.key = None; m = fresh(de); g.toggle_admin(); check(not g.boss and not g.admin and not tap(g, "Admin") and all(v is not None for v in [g.do(n, *a) for n, a in (("admin_give_money", (de, 5)), ("admin_create", (de, 0, 1, 0)), ("admin_puppet", (pl,)))]) and not m.lord[pl], "without the key there is no menu and no power"); m.make_puppet(ke, de); check(ADMIN_ORDERS == {k for k in ORDERS if k.startswith("admin_")} and len(ADMIN_ORDERS) == 8 and g.do("release", ke) is None and not m.lord[ke], "ordinary orders still belong to everybody"); check(not solved("x", solve("x", key + 2)) and not solved("", solve("", key)) and not solved("x", "zz") and not solved("x", None), "a wrong key fits nowhere")
+    g.key = key; g.frame(); check(tap(g, "Admin") and g.admin and tap(g, "+$100 bn"), "with the key the menu opens"); a = m.money[de]; tap(g, "+$1 tn"); check(abs(m.money[de] - a - 1e6) < .01, "a trillion more"); g.write_in("amount", ""); [g.writes(c) for c in "2,5"]; g.written(); check(abs(m.money[de] - a - 1002500) < .01, "any amount can be written"); g.write_in("amount", "abc"); g.written(); check(abs(m.money[de] - a - 1002500) < .01 and "number" in g.note[0], "nonsense is not an amount")
+    p = int(m.seat[de]); f = m.S[w.state[p], 0]; m.train(de, 0); m.build(de, 1, p); n = len(m.units(de)); check(tap(g, "Ready at once") and not [q for q in m.projects + m.queue if q[0] == de] and len(m.units(de)) == n + 1, "what was being built is ready"); why = m.build(de, 1, p); fac = m.S[w.state[p], 1]; m.build(de, 1, p); check(why is None and m.S[w.state[p], 1] == fac + 1 and not [q for q in m.projects if q[0] == de], "and from now on everything is ready at once"); other = [q for q in m.queue if q[0] != de]; m.train(pl, 0); check([q for q in m.queue if q[0] == pl][-1][2] > 1, "others still need their time"); text = json.loads(json.dumps(m.pack())); b = Sim(w); b.me = de; b.unpack(text); check(b.quick == {de}, "a save remembers it"); check(tap(g, "Normal") and not m.quick and (m.train(de, 0), [q for q in m.queue if q[0] == de])[1], "it can be switched off")
+    n = len(m.units(de)); check(tap(g, "Drones") and tap(g, "10") and tap(g, "Create 10 brigades"), "brigades can be made"); k = m.units(de)[-10:]; check(len(m.units(de)) == n + 10 and (m.u["kind"][k] == 4).all() and (m.u["loc"][k] == m.seat[de]).all() and (m.u["army"][k] > 0).all(), "ten drone brigades stand in Berlin, in an army"); p = int(next(q for q in m.held(de) if q != m.seat[de])); g.choose(p); tap(g, "Create 10 brigades"); check((m.u["loc"][m.units(de)[-10:]] == p).all(), "or wherever you click")
+    at(int(m.seat[pl])); check(tap(g, "Politics") and tap(g, "Communist") and m.gov[pl] == 1, "Poland gets another government"); check(tap(g, "NATO") and pl not in m.nato()["who"] and not m.pact[pl, us], "Poland is thrown out of NATO"); m.rel[pl] = m.rel[:, pl] = 90; [m.politics() for _ in range(40)]; m.asks.clear(); check(not any(b["name"] == "NATO" for b in [m.bloc(pl)] if b), "and does not simply come back"); check("shut out" in (m.why_not_member(pl, m.nato()) or "") or m.bloc(pl) is not None, "nobody lets it in"); at(int(m.seat[pl])); check(tap(g, "NATO") and pl in m.nato()["who"] and m.pact[pl, us], "an admin does")
+    q = [v for v in m.wars if ru in v["a"] + v["d"]]; at(int(m.seat[ru])); check(bool(q) and tap(g, "NATO") and ru in m.nato()["who"] and m.pact[ru, us] and not (m.war & m.pact).any(), "even Russia can be put into NATO"); [m.hour() for _ in range(24 * 12)]; m.asks.clear(); check(ru in m.nato()["who"], "and is still there after twelve days")
+    at(int(m.seat[ke])); check(tap(g, "Make an alliance with you") and m.pact[ke, de], "Kenya must be your friend"); at(int(m.seat[ke])); check(tap(g, "End the alliance with you") and not m.pact[ke, de], "or no longer"); m.declare(de, ke); at(int(m.seat[ke])); check(tap(g, "Make it my puppet") and m.lord[ke] == de and not m.war[de, ke], "a war ends when the enemy becomes your puppet"); at(int(m.seat[ke])); check(tap(g, "Set free") and not m.lord[ke], "a puppet can be set free"); m.make_puppet(de, fr); at(0); check(tap(g, "Set free") and not m.lord[de], "you too"); [m.hour() for _ in range(48)]; m.recount(); g.after(); g.frame()
+    bad = []; g.pick = int(m.seat[pl])
+    for size in ((1280, 720), (1366, 768), (1920, 1080)):
+        g.resize(*size)
+        for g.adminpage in (0, 1):
+            for g.friends in (False, True): g.frame(); R = [r for r, f in g.hot if f is None and abs(r[2] - 334 * g.ui.k) < 1 and r[3] > 200 * g.ui.k]; bad += [(size, g.adminpage, round(max(r[1] + r[3] for r in R) / size[1], 2))] * (not R or max(r[1] + r[3] for r in R) > size[1] - 62 * g.ui.k)
+    g.resize(1920, 1080); g.friends = False; check(not bad, f"the menu fits on every screen {bad}"); g.escape(); g.pick = 0; check(not g.admin, "Escape closes it"); g.toggle_admin(); check(g.admin, "F9 opens it"); g.toggle_admin()
+    # ---- as a guest
+    g.leave(); h = Game(ctx, (1920, 1080), g.target); g.key, h.key = None, key; g.set["name"], h.set["name"] = "Anna", "Nema"; g.open_lobby(); g.texts["name"] = "Anna"; g.host_on(); g.begin(hu); h.open_lobby(); h.texts["name"] = "Nema"; h.join("127.0.0.1"); m = g.sim; m.wars.clear(); m.friendly()
+    def wait(until, sec=8):
+        end = time.time() + sec
+        while time.time() < end:
+            g.step(.004); h.step(.004)
+            if until(): return True
+            time.sleep(.002)
+        return False
+    check(wait(lambda: h.net.stage == "ready" and h.net.boss), "the host knows the key when you join"); h.pick_country(de); check(wait(lambda: h.stage == "play"), "you lead Germany in the game of a friend"); n = h.sim; h.trip = None; h.frame(); check(not g.boss and h.boss, "the friend has no menu, you have"); a = m.money[de]; h.toggle_admin(); tap(h, "+$100 bn"); check(wait(lambda: m.money[de] - a > 9e4) and wait(lambda: abs(n.money[de] - m.money[de]) < 500), "money arrives in the world of the host")
+    check(wait(lambda: any(q[1] == "Nema uses admin powers" for q in g.net.chats), 3) and sum("admin" in q[1] for q in g.net.chats) == 1, "everybody is told once"); c = len(m.units(de)); tap(h, "Armoured"); tap(h, "25"); tap(h, "Create 25 brigades"); check(wait(lambda: len(m.units(de)) == c + 25) and wait(lambda: len(n.units(de)) == c + 25), "25 tank brigades, on both screens"); tap(h, "Ready at once"); check(wait(lambda: n.quick == {de} == m.quick), "building at once"); v = m.S[w.state[m.seat[de]], 1]; h.do("build", 1, int(m.seat[de])); check(wait(lambda: m.S[w.state[m.seat[de]], 1] == v + 1), "a power plant stands the moment you order it")
+    h.choose(int(n.seat[pl])); tap(h, "Politics"); tap(h, "NATO"); check(wait(lambda: pl not in m.nato()["who"]) and wait(lambda: pl not in n.nato()["who"]), "Poland is out of NATO on both screens"); tap(h, "Make it my puppet"); check(wait(lambda: m.lord[pl] == de) and wait(lambda: n.lord[pl] == de), "and your puppet"); h.choose(int(n.seat[hu])); tap(h, "Royal"); check(wait(lambda: m.gov[hu] == 3), "even the country of the host gets a new government"); g.frame(); h.frame()
+    s = Line(socket.create_connection(("127.0.0.1", PORT)), 1 << 26); got = []; s.tell("hello", v=VERSION, who="Cheat", map=w.sign, trees=trees_sign()); hear = lambda: (s.flush(), got.extend(json.loads(d) for k, d in s.read() if k == 0))[1]; last = lambda k: next((q for q in got if q["k"] == k), None)
+    check(wait(lambda: (hear(), last("welcome"))[1]), "somebody without the key joins"); s.tell("admin", v=solve(last("welcome")["dare"], key + 2)); s.tell("admin", v=solve(last("welcome")["dare"], key)); s.tell("sit", c=cz); wait(lambda: (hear(), last("seat"))[1]); a = m.money[cz]; s.tell("do", id=1, n="admin_give_money", a=[cz, 1000]); wait(lambda: (hear(), last("re"))[1]); check(last("re")["r"] == "That is not possible now" and abs(m.money[cz] - a) < 500 and not last("admin"), "and gets no power, there is only one try"); s.close()
+    h.go_back(); wait(lambda: False, .2); g.leave(); LOCK, PORT = keep
+
 def togethertest(g, check, ids, ctx):                     # several players on this PC, over real connections
     global PORT; PORT = 47991; w = g.w; hu, de, fr, pl, us, au, sk, ro = (ids[q] for q in ("Hungary", "Germany", "France", "Poland", "United States", "Austria", "Slovakia", "Romania")); t0 = time.time()
-    h = Game(ctx, (1920, 1080), g.target); g.set["name"], h.set["name"] = "Anna", "Bela"; print(f"second game after {time.time() - t0:.1f} s")
+    h = Game(ctx, (1920, 1080), g.target); h.key = None; g.set["name"], h.set["name"] = "Anna", "Bela"; print(f"second game after {time.time() - t0:.1f} s")
     class Bot:                                             # a player without a screen
         def __init__(self, who, hello=None): self.s = socket.create_connection(("127.0.0.1", PORT)); self.line = Line(self.s, 1 << 26); self.got, self.re, self.n, self.size = [], {}, 0, 0; hello is None and self.line.tell("hello", v=VERSION, who=who, map=w.sign, trees=trees_sign())
         def step(self):
@@ -4524,6 +4757,8 @@ def togethertest(g, check, ids, ctx):                     # several players on t
     check(h.net and h.net.stage == "ready", "bad orders are refused and the game goes on")
     # ---- questions between players
     g.do("quit_bloc"); h.do("quit_bloc"); wait(lambda: not n.bloc(hu) and not n.bloc(de)); m.pact[hu, de] = m.pact[de, hu] = False; m.rel[hu, de] = m.rel[de, hu] = 80; g.do("ask_pact", de); check(wait(lambda: n.asks) and n.asks[0]["kind"] == "pact" and not m.pact[hu, de], "a player is asked before an alliance begins"); h.frame(); same("with a question", ()); h.do("answer", "pact", hu, True); check(wait(lambda: n.pact[hu, de]) and m.pact[hu, de] and not m.seat_of(de).asks, "the friend says yes, and both are allies"); check(any("ally" in t[1] or "allies" in t[1] or "alliance" in t[1] for t in m.at.news), "the asking player hears about it")
+    m.rng = np.random.default_rng(3); quarrel = m.nato(); keep = [dict(v, who=list(v["who"])) for v in m.blocs], m.pact.copy(), m.old.copy(), m.rel.copy(), m.bond.copy(), dict(m.storm); m.storm["at"] = m.t; m.storm_day(); m.recount(); check(wait(lambda: any(q["kind"] == "storm" for q in n.asks)) and n.storm["hit"] == m.t, "the solar storm reaches the friend too"); h.frame(); same("in the storm", ("Economy", "World")); h.do("answer", "storm", de, False)
+    m.storm.update(keep[5]); m.storm.update(seen=0, hit=0, next=0); m.dark[:] = 0; m.recount(); m.blocs, m.pact, m.old, m.rel, m.bond = keep[:5]; m.friendly(); m.at.asks.clear(); m.seat_of(de).asks.clear(); quiet()
     g.do("found", "Danube Union"); g.do("invite", de); check(wait(lambda: any(q["kind"] == "invite" for q in n.asks)), "a player can be invited into a named alliance"); h.frame(); h.do("answer", "invite", hu, True); check(wait(lambda: n.bloc(de)) and n.bloc(de)["name"] == "Danube Union" and m.bloc(de) is m.bloc(hu), "and joins it"); same("in one alliance", ("World",))
     # ---- chat
     h.write_in("chat", ""); h.writes("Hello Anna!"); h.written(); check(wait(lambda: g.net.chats and g.net.chats[-1][:2] == ["Bela", "Hello Anna!"]) and wait(lambda: h.net.chats and h.net.chats[-1][1] == "Hello Anna!") and any("Hello Anna!" in q[0] for q in g.feed), "players can write to each other"); g.friends = True; g.frame(); h.friends = True; h.frame(); g.friends = h.friends = False
@@ -4581,6 +4816,39 @@ def pacttest(g, check, ids, ctx):                         # alliances with a nam
         g.resize(*size); m = fresh(us); [m.make_puppet(c, us) for c in (ids["Cuba"], ids["Haiti"], ids["Panama"], ids["Fiji"], ids["Malta"], ids["Nauru"])]; g.open("World")
         for p in (0, int(m.seat[ids["Cuba"]]), int(m.seat[au]), int(m.seat[hu]), int(m.seat[ru])): g.pick = p; g.frame(); T.append(max(b for a, b, v in ()) if False else max([r[1] + r[3] for r, f in g.hot if f is None and r[0] < 30 * g.ui.k] or [0]) / size[1])
     g.resize(1920, 1080); check(max(T) < 1, f"every page fits on every screen, at most {max(T):.0%} of the height")
+
+def stormtest(g, check, ids, ctx):                           # the solar storm, the fall of NATO and the small alliances after it
+    w, de, us, fr, pl, hu, ke = g.w, *(ids[q] for q in ("Germany", "United States", "France", "Poland", "Hungary", "Kenya"))
+    def fresh(who, seed=5):
+        g.stage = "pick"; w.reset(); g.sim = Sim(w, seed); g.fresh = True; g.begin(who); g.sim.wars.clear(); g.sim.friendly(); return g.sim
+    def days(m, n, until=None):                            # the storm alone; everything else stands still
+        for _ in range(n):
+            m.t += 24; m.storm_day(); m.seen != w.version and m.recount(); m.market()
+            if until and until(): return True
+        return not until
+    at = {Sim(w, n).storm["at"] for n in range(4)}; check(len(at) == 4 and all(STORM[0] <= v < STORM[1] for v in at), f"every world has its own day: {', '.join(day_text(START + timedelta(hours=v)) for v in sorted(at))}")
+    m = fresh(de); q = m.storm; power, taxes = m.Pow.copy(), m.tax.copy(); check(not m.dark.any() and len(m.joiners(ids["Russia"], pl)) > 25, "before it, whoever attacks Poland has all of NATO against them"); q["at"] = m.t + 24 * 20; days(m, 10); check(any("sunspots" in v[1] for v in m.news) and not q["hit"], "astronomers see it coming"); cost = m.distrust(de, pl, [int(w.state[m.seat[pl]])])
+    check(days(m, 20, lambda: q["hit"]) and [v["kind"] for v in m.asks] == ["storm"] and m.dark[de] > .45 > .3 > m.dark[ke] > .1, f"it breaks {m.dark[de]:.0%} of the power plants in Germany and {m.dark[ke]:.0%} in Kenya"); check(m.power[de] < .6 and m.tax[de] < taxes[de] * .75 and abs(m.Pow[de] / power[de] - 1 + m.dark[de]) < .01, "factories stand still and taxes fall")
+    g.clock.hours = m.t; g.after(); g.frame(); check(g.p.sky[0] > .5 and g.p.sky[1] > .9, "northern lights, and the lights below are out"); g.open("Economy"); g.frame(); g.close_tab(); g.do("answer", "storm", de, False); check(not m.asks, "its window can be closed")
+    check(days(m, 40, lambda: any(v["kind"] == "nato" for v in m.asks)) and len(m.nato()["who"]) == 32 and len(q["go"]) >= 26, f"NATO quarrels, {len(q['go'])} members want to leave"); g.frame(); text = json.loads(json.dumps(m.pack())); b = Sim(w); b.me = de; b.unpack(text); check(b.storm == q and np.allclose(b.dark, m.dark, atol=1e-3) and abs(b.Pow[de] - m.Pow[de]) < .2, "a save keeps the storm")
+    for k in ("storm", "dark"): text.pop(k)
+    b = Sim(w); b.me = de; b.unpack(text); check(not b.storm["hit"] and b.storm["at"] > b.t + 24 * 40 and not b.dark.any(), "in an older save it is still to come"); text["t"] = STORM[1] + 24 * 900; b = Sim(w); b.me = de; b.unpack(text); check(b.t + 24 * 40 < b.storm["at"] < b.t + 24 * 200, "also when the year is later than 2030")
+    g.do("answer", "nato", de, True); check(de not in m.nato()["who"] and not m.pact[de].any(), "you can leave at once"); before = set(m.nato()["who"]); days(m, 20, lambda: len(m.nato()["who"]) < len(before)); check(4 <= len(before) - len(m.nato()["who"]) <= 9, f"the others leave a few at a time ({m.at.news[-1][1]})")
+    check(days(m, 200, lambda: q["fell"]) and 3 <= len(m.nato()["who"]) <= 6 and m.asks[-1]["kind"] == "shell", f"{m.at.news[-1][1]}"); g.after(); g.frame(); m.asks.clear(); gone = [c for c in q["old"] if c not in m.nato()["who"] and c not in (de, fr, ids["Greece"])]; j = [len(m.joiners(de, c)) for c in gone if c != us]; check(max(j) <= 1, f"now at most {max(j)} other countries help when one of them is attacked"); check(m.distrust(de, pl, [int(w.state[m.seat[pl]])]) < cost * .6, "and the world cares less"); check(m.enough() == 25, "relations of 25 are enough for a new alliance")
+    days(m, 200); check(not m.dark.any() and abs(m.Pow[de] - power[de]) < .01, "all power plants are repaired"); fear = m.fear[de]; m.declare(de, gone[-1]); check(len(m.wars[-1]["d"]) <= 2 and m.fear[de] - fear < 13, "a war against a former member stays small"); m.ceasefire(m.wars[-1])
+    n = len(m.blocs)
+    for _ in range(300): m.t += 120; m.small_pacts()
+    new = m.blocs[n:]; check(2 <= len(new) <= 10 and all(3 <= len(v["who"]) <= 6 and m.pact[v["who"][0], v["who"][1]] and v["lead"] in v["who"] for v in new), "small alliances: " + ", ".join(f"{v['name']} ({len(v['who'])})" for v in new)); inside = [c for v in m.blocs for c in v["who"]]; check(len(inside) == len(set(inside)) and de not in inside, "nobody is in two of them, and you are asked first"); some = sum(c not in inside for c in q["old"]); check(some >= 8, f"{some} old members still stand alone"); g.open("World"); g.pick = 0; g.after(); g.frame(); g.pick = int(m.seat[new[0]["lead"]]); g.frame()
+    m = fresh(ke); m.storm["at"] = m.t + 24; days(m, 200, lambda: m.storm["fell"]); check([v["kind"] for v in m.asks] == ["storm", "shell"], "outside of NATO you only get the news"); g.frame(); g.do("answer", "storm", ke, False); g.frame(); g.do("answer", "shell", ke, False)
+    m = fresh(us); m.nato()["who"][:] = [us, fr, pl]; m.friendly(); m.storm["at"] = m.t + 24; check(days(m, 60, lambda: m.storm["fell"]) and not m.storm["old"], "if NATO was gone before, only the storm comes"); T = []
+    for size in ((1280, 720), (1920, 1080)):
+        g.resize(*size); m = fresh(de); m.asks[:] = [dict(kind="storm", who=de, n=.57), dict(kind="nato", who=de), dict(kind="shell", who=de, n=32, left=[de, fr, pl, hu, us])]
+        while m.asks: g.frame(); T.append(max(r[1] + r[3] for r, f in g.hot if f is None) / size[1]); m.asks.pop(0)
+    g.resize(1920, 1080); check(max(T) < .97, f"the windows fit on every screen, at most {max(T):.0%} of the height"); g.p.sky = 0., 0., 0.
+    g.look(47, 12, 1.9); g.frame(); ctx.finish(); t = [0, 0]
+    for j in (0, 1) * 6:
+        g.storm_sky = lambda j=j: (float(j), float(j), g.time); a = time.perf_counter(); [g.frame() for _ in range(4)]; ctx.finish(); t[j] += time.perf_counter() - a
+    del g.storm_sky; check(t[1] < t[0] * 1.35 + .02, f"the northern lights cost {(t[1] - t[0]) / 24 * 1000:.2f} ms a picture")
 
 def shots(folder, only=None):
     global SAVES; import tempfile; SAVES = tempfile.mkdtemp()
