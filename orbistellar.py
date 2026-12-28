@@ -16,7 +16,7 @@ except ImportError as err:
     print("Install what it needs with:  py -3 -m pip install pygame-ce numpy moderngl")
     sys.exit(1)
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 TITLE = "Orbistellar"; RIGHTS = "© 2026 Nema. All rights reserved."
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "data")
 SETTINGS = os.path.join(HERE, "orbistellar_settings.json"); SAVES = os.path.join(HERE, "saves")
@@ -4868,8 +4868,9 @@ class Outside:
         if h < 1.4:
             big = float(np.interp(h, *BIGBASE)); stuff = {}; ways = []
             for b in m.bases:
+                if b["w"] != i: continue                   # Mars has more regions than the Moon, so its bases cannot be looked up there
                 Z = W.vec[b["p"]]
-                if b["w"] != i or Z @ c.eye < 1.002: continue
+                if Z @ c.eye < 1.002: continue
                 L = base_plan(tuple(b["parts"])); s = big * float(self.far_size(Z)[0]); at = Z * (1 + .5 * L[1] * s); T = flat(Z); X, Y, U = c.r * s, back * s, up * s; stuff.setdefault("hub", []).append((at, s, T))
                 for j, x, y in L[0]: stuff.setdefault(j, []).append((at + X * x + Y * y, s, T))
                 for x, y, d in L[2]: ways.append((at + X * x + Y * y, (X * x + Y * y) * (-(1 - .24 / d)), (Y * x - X * y) / d, U, T))
@@ -5618,7 +5619,7 @@ class Game(Outside):
         for a, b, extra, col, tab in (("Money", cash(m.money[me]), cash(m.bill[me], True), RED if m.bill[me] < 0 else GREEN, "Economy"), ("Factories", big(m.Fac[me]), "short of goods" if short else "", RED, "Economy"), ("Ammunition", big(m.stock[me, 4]) + " t", "", DIM, "Weapons"), ("Free people", big(m.pool[me]), "", DIM, "Army"), ("Brigades", big(n), "", DIM, "Army"), ("Support", f"{m.support[me]:.0f}%", "strikes" if m.support[me] < 30 else "", RED, "Government")) if not m.fallen else ():
             v = ui.width(b, 18, True); e = ui.width(extra, 16) + 8 * k if extra else 0; W = max(v + e, ui.width(a, 15)) + 28 * k; over = x <= mx < x + W and y <= my < y + h; ui.box(x, y, W, h, OVER if over else PANEL, .95); ui.text(a, x + 14 * k, y + 7 * k, 15, DIM); ui.text(b, x + 14 * k, y + 26 * k, 18, INK, True); extra and ui.text(extra, x + 22 * k + v, y + 28 * k, 16, col); self.hot.append(((x, y, W, h), lambda tab=tab: self.tab == tab or self.open(tab))); x += W + 1
         hot = m.danger() if not m.fallen else []
-        if hot: a, b, left = hot[0]; t_ = f"{m.name(a)} prepares to attack"; e = f"about {many(max(1, left), 'day')} left"; W = max(ui.width(t_, 18, True), ui.width(e, 15)) + 31 * k; over = x <= mx < x + W and y <= my < y + h; ui.box(x + 7 * k, y, W, h, OVER if over else PANEL, .95); ui.box(x + 7 * k, y, 3 * k, h, RED); ui.text(e, x + 23 * k, y + 7 * k, 15, DIM); ui.text(t_, x + 23 * k, y + 26 * k, 18, RED, True); self.hot.append(((x + 7 * k, y, W, h), lambda: self.about(a)))
+        if hot: a, b, left = hot[0]; t_ = f"{m.name(a)} prepares to attack"; e = f"about {many(max(1, left), 'day')} left"; W = max(ui.width(t_, 18, True), ui.width(e, 15)) + 31 * k; over = x <= mx < x + W and y <= my < y + h; ui.box(x + 7 * k, y, W, h, OVER if over else PANEL, .95); ui.box(x + 7 * k, y, 3 * k, h, RED); ui.text(e, x + 23 * k, y + 7 * k, 15, DIM); ui.text(t_, x + 23 * k, y + 26 * k, 18, RED, True); self.hot.append(((x + 7 * k, y, W, h), lambda a=a: self.about(a)))
         if m.talk: return self.watch_clock(x, y, h)
         x = 20 * k; bh = 38 * k; tabs = ("World",) if m.fallen else TABS + ("Admin",) * self.boss; X = [x]; [X.append(X[-1] + ui.width(a, 18, True) + 26 * k) for a in tabs]; ui.box(x, 86 * k, X[-1] - x, bh, PANEL, .95)
         for i, a in enumerate(tabs): self.button(a, X[i], 86 * k, X[i + 1] - X[i], bh, lambda a=a: self.toggle_admin() if a == "Admin" else self.open(a), self.admin if a == "Admin" else self.tab == a)
@@ -6334,7 +6335,7 @@ class Game(Outside):
         foe = [b for b in np.flatnonzero(m.war[me]).tolist() if m.sats[b].any()]
         if foe and m.tech[me, TECH["hunter"]]:
             b = c if c in foe else max(foe, key=lambda b: m.sats[b].sum()); s.head(f"Shoot down satellites of {m.name(b)}" if len(m.name(b)) < 16 else "Shoot down their satellites"); y = s.y; wd = (s.r - s.l - 16 * k) / 3; why = m.why_not_hunt(me, b, int(np.argmax(m.sats[b])))
-            for i in range(3): s.small(f"{SAT[i]}: {int(m.sats[b, i])}", s.l + i * (wd + 8 * k), y, wd, lambda i=i: self.do("shoot_sat", b, i, then=lambda why: why and self.say(why + ".")), False, 32)
+            for i in range(3): s.small(f"{SAT[i]}: {int(m.sats[b, i])}", s.l + i * (wd + 8 * k), y, wd, lambda i=i, b=b: self.do("shoot_sat", b, i, then=lambda why: why and self.say(why + ".")), False, 32)
             s.y += 40 * k; s.para(f"{why}." if why and not why.startswith("They") else f"One missile costs {cash(900)} and hits four times out of five. Every hit leaves debris.")
         s.head("Who is up there"); T = m.sats.sum(1); order = [b for b in np.argsort(-T, kind="stable")[:5].tolist() if T[b]]; X = [s.r - 132 * k, s.r - 62 * k, s.r]; [s.put(a, x, s.y - 30 * k, 15, DIM, side=1) for a, x in zip(("Eyes", "Navigation", "Internet"), X)]
         for b in order + ([me] if me not in order and T[me] else []): s.put(self.ui.cut("You" if b == me else m.name(b), 17, 170 * k), s.l, s.y, 17, INK, b == me); [s.put(str(int(m.sats[b, i])) if m.sats[b, i] else "–", x, s.y, 17, INK if m.sats[b, i] else DIM, b == me, 1) for i, x in enumerate(X)]; s.y += 24 * k
@@ -6549,7 +6550,7 @@ class Game(Outside):
         for a, b, left in m.crises:
             if c in (a, b): s.para(f"{'They prepare' if a == c else m.name(a) + ' prepares'} for war against {'you' if b == me else 'them' if b == c else m.name(b)}. About {many(max(1, left), 'day')} left." + (f" {'They believe they can win.' if m.odds(a, b) >= m.nerve(a) else 'Right now they would not dare it.'}"), RED if b == me else BRASS, 17)
         if not m.fallen and m.sats[me].any() | m.tech[me, TECH["eyes"]] and not m.side_of(me)[c]:
-            on = c in m.gaze.get(me, []); full = len(m.gaze.get(me, [])) >= m.sats[me, EYE]; s.gap(4); s.option("Your eyes watch their army" if on else "Watch their army", "click to stop" if on else "a satellite of a friend shows it to you already" if m.eyeon[me, c] else "you have no eyes in orbit yet" if not m.sats[me, EYE] else f"you see every brigade. Your eye leaves {m.name(m.gaze[me][0])}" if full else "a satellite shows you every brigade", on, lambda: self.watch(c, not on), dim=not on and not m.sats[me, EYE])
+            on = c in m.gaze.get(me, []); full = len(m.gaze.get(me, [])) >= m.sats[me, EYE]; s.gap(4); s.option("Your eyes watch their army" if on else "Watch their army", "click to stop" if on else "a satellite of a friend shows it to you already" if m.eyeon[me, c] else "you have no eyes in orbit yet" if not m.sats[me, EYE] else f"you see every brigade. Your eye leaves {m.name(m.gaze[me][0])}" if full else "a satellite shows you every brigade", on, lambda on=on: self.watch(c, not on), dim=not on and not m.sats[me, EYE])
         s.gap(6)
         if m.fallen: s.gap(4); self.net and not m.human[c] and m.exists[c] and s.main(f"Lead {m.name(c)}" if len(m.name(c)) < 22 else "Lead this country", lambda: self.net.move(c)); return
         if m.war[me, c]:
@@ -6721,7 +6722,7 @@ def politest(g, check, ids, ctx):                         # relations, crises, p
     check(m.protect(au) is None and m.guard[hu, au], "you can promise to protect a country"); m.declare(se, au); check(any(q["kind"] == "call" and q["who"] == au for q in m.asks) and not m.war[hu, se], "when it is attacked you are asked, not dragged in"); g.after(); check(g.clock.paused, "the clock stops for a question"); g.frame(); m.answer_call(au, se, True); check(m.war[hu, se] and m.co[hu, au], "saying yes brings you into the war on its side"); m.asks.clear(); m.ceasefire(m.wars[-1]); check(m.war[au, se] and not m.war[hu, se], "you can leave the war while your friend fights on"); m.ceasefire(m.wars[-1]); check(not m.war[au, se], "the leader ends it for everybody"); check(m.truce[m.pair(hu, se)] > m.t and not m.war[hu, se], "a ceasefire brings a truce")
     before = float(m.rel[hu, sk]); m.declare(ids["Ukraine"], sk); check(m.war[ids["Poland"], ids["Ukraine"]] and not m.war[hu, ids["Ukraine"]], "computer allies help at once, you decide yourself"); m.answer_call(sk, ids["Ukraine"], False); m.asks.clear(); check(not m.pact[hu, sk] and m.rel[hu, sk] < before - 30, "staying out ends the alliance"); m.ceasefire(m.wars[-1]); g.begin(hu); m = g.sim
     # crises
-    m.rel[th, ca] = m.rel[ca, th] = -95; m.temper[th] = 1; [m.add(th, 0, int(m.seat[th])) for _ in range(60)]; m.guard[:, ca] = False; m.rel[ca] = m.rel[:, ca] = -20; m.rel[th, ca] = m.rel[ca, th] = -95; m.crises = [[th, ca, 10]]; days(12); check(m.war[th, ca] or any("Thailand" in q[1] and "war on Cambodia" in q[1] for q in m.news), "a strong country attacks when the time is up"); m.rel[se, hu] = m.rel[hu, se] = -95; m.crises = [[se, hu, 10]]; check(m.danger()[0][0] == se and m.odds(se, hu) < m.nerve(se), "Serbia sees that Hungary has 31 allies"); g.after(); g.frame(); days(12); check(not m.war[se, hu] and any("does not dare" in q[1] for q in m.news), "and does not dare to attack"); m.asks.clear()
+    m.rel[th, ca] = m.rel[ca, th] = -95; m.temper[th] = 1; [m.add(th, 0, int(m.seat[th])) for _ in range(60)]; m.guard[:, ca] = False; m.rel[ca] = m.rel[:, ca] = -20; m.rel[th, ca] = m.rel[ca, th] = -95; m.crises = [[th, ca, 10]]; days(12); check(m.war[th, ca] or any("Thailand" in q[1] and "war on Cambodia" in q[1] for q in m.news), "a strong country attacks when the time is up"); m.rel[se, hu] = m.rel[hu, se] = -95; m.crises = [[se, hu, 10]]; check(m.danger()[0][0] == se and m.odds(se, hu) < m.nerve(se), "Serbia sees that Hungary has 31 allies"); g.after(); g.frame(); g.close_tab(); check(press(g, "Serbia prepares to attack") and g.tab == "World" and g.pick == int(m.seat[se]), "a click on the warning shows who prepares to attack"); g.close_tab(); g.pick = 0; g.trip = None; days(12); check(not m.war[se, hu] and any("does not dare" in q[1] for q in m.news), "and does not dare to attack"); m.asks.clear()
     # you win: which states do you keep?
     g.begin(hu); m = g.sim; m.declare(hu, au); land = m.land_of(au); st = np.unique(w.state[land]).tolist(); w.give(land[: len(land) * 3 // 4], hu); ppl = m.people[hu] + m.people[au]; m.give_ups(); q = m.talk; check(bool(q) and q["loser"] == au and sorted(q["mine"]) == st and (w.holder[land] == au).all(), f"beaten Austria asks for peace, {len(st)} states are on the table"); g.clock.paused = False; g.after(); g.step(.01); g.pause(); check(g.clock.paused and g.talking, "time waits for the peace")
     g.trip = None; g.frame(); one = next(k for k in st if k in {int(w.state[p]) for p in m.eb[(w.owner[m.ea] == hu)]}); g.claim(one); check((w.holder[m.land_of(au, [one])] == hu).all() and (w.holder[land] == hu).sum() == len(m.land_of(au, [one])), "the map shows what you would keep"); g.p.repaint(); g.frame(); f = m.distrust(hu, au, q["keep"], began=True); m.declare(hu, se); w.give(m.land_of(se), hu); m.give_ups(); check(m.talk is q and m.exists[se] and m.war[hu, se], "a second beaten country waits for its turn"); w.give(m.land_of(se), se); m.ceasefire(m.war_of(hu, se)); check(f < m.distrust(hu, au, st, began=True), f"one state costs {f:.0f} distrust, all of them {m.distrust(hu, au, st, began=True):.0f}")
@@ -7345,6 +7346,8 @@ def spacetest(g, check, ids, ctx):                         # rockets, satellites
     m = a_world(g, de); only(m); m.pact[:] = m.guard[:] = False; m.friendly(); m.money[de] = 10 ** 5; m.tech[de, T["hunter"]] = True; m.sats[ru] = (3, 4, 0); check("launch site" in (m.why_not_hunt(de, ru, EYE) or "") or m.why_not_hunt(de, ru, EYE) == "Only in a war", "nobody shoots at satellites in peace"); m.declare(de, ru); m.S[int(w.state[m.seat[de]]), PAD - 1] = 1; m.rng = np.random.default_rng(1); a, j_ = float(m.fear[de]), m.junk; n = 0
     while m.sats[ru, EYE] == 3 and n < 9: m.hunted[de] = -9000; m.hunted[us] = -9999; g.do("shoot_sat", ru, EYE); n += 1
     check(m.sats[ru, EYE] == 2 and m.junk > j_ + 5 and m.fear[de] > a, f"a missile destroys one, debris rises to {m.junk:.0f}%, and the world does not like it"); check("ready in" in (m.why_not_hunt(de, ru, EYE) or ""), "the next missile needs ten days"); check(m.rising[-1][2] == 20, "and it can be seen")
+    got = []; old = m.shoot_sat; m.shoot_sat = lambda *q: got.append(q); m.sats[ru] = (2, 7, 0); m.sats[de] = (1, 0, 0); g.close_tab(); g.open("Space"); g.orbitpage = 0; g.pick = 0; ok = press(g, f"{SAT[NAVI]}: 7"); m.shoot_sat = old; check(ok and got == [(de, ru, NAVI)], f"a click shoots at the satellites of the enemy and of nobody else {got}")
+    br = ids["Brazil"]; g.do("look_at", br, True); g.about(br); g.trip = None; ok = br in m.gaze[de] and press(g, "Your eyes watch their army"); check(ok and br not in m.gaze.get(de, []), "a click stops watching an army"); g.close_tab(); g.pick = 0
     # ---- a space station
     m = a_world(g, de); only(m); m.money[de] = 10 ** 6; m.tech[de] = True; m.S[int(w.state[m.seat[de]]), PAD - 1] = 1; [h["who"].remove(de) for h in m.homes if de in h["who"]]; m.remod(de); m.risk = lambda *a: 0.; check(m.why_not_start(de, WING + 10, True) == "The core comes first", "the core comes first"); f = float(m.mods["study"][de])
     def up(*parts):
@@ -7443,6 +7446,16 @@ def worldstest(g, check, ids, ctx):                        # the Moon and Mars: 
             for pick in [0, 7] + [q["p"] for q in m.bases if q["w"] == i][:3]:
                 for h in (.12, 1.8): g.farpick[i] = pick; g.cam.height = g.goal = h; g.cam.update(); g.frame(); ok &= all(a >= -1 and b >= -1 and a + c <= size[0] + 1 for (a, b, c, d_), f in g.hot)
     check(ok, "every panel fits on every screen"); g.resize(1920, 1080); g.farpick = [0, 0]
+    keep = [dict(b) for b in m.bases], [list(r) for r in m.robots], m.maps[0].copy(), m.maps[1].copy(); ends = [W.n - 1 for W in L]; ok = ends[1] > ends[0]           # Mars has more regions than the Moon: what stands on the last ones must never be looked up on the other map
+    for i in (0, 1): m.base_at(i, ends[i]) or m.settle_far(de, i, ends[i], 12., [2, 2, 1, 0, 1, 1, 1, 1]); m.robots.append([9000 + i, de, i, ends[i], ends[i], 9, m.t // 24 + 900])
+    for i in (0, 1):
+        g.set_here(i); g.landings = [[j, ends[j], NEWCOMERS, de, True, 3.] for j in (0, 1)]
+        for lo in range(-180, 180, 45):
+            for h in (.1, .9, 2.2):
+                g.cam.lat, g.cam.lon = 10., lo; g.cam.height = g.goal = h; g.cam.update(); g.motion(960, 540)
+                try: g.step(.01); g.frame()
+                except IndexError: ok = False
+    check(ok, "a base on the last region of Mars does not disturb the Moon"); m.bases[:], m.robots[:] = keep[:2]; m.maps[0][:], m.maps[1][:] = keep[2:]; g.landings = []; g.farpick = [0, 0]
     for t in TABS: g.close_tab(); g.open(t); g.step(.01); g.frame()
     g.close_tab(); g.to_earth(); check(g.here == -1 and g.cam is g.homecam and .03 <= g.cam.height <= 7, "back on the Earth the view is where it was"); q = far_spot(1, 30); g.visit(q); fly(lambda: g.flight or g.trip)
     check(g.here == MARS and g.farpick[1] == 30, "news from Mars show you the place"); k = {}
