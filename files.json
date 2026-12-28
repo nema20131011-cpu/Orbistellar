@@ -1,8 +1,10 @@
-{"version": "1.0.0", "packages": {"pygame": "pygame-ce", "numpy": "numpy", "moderngl": "moderngl"},
+{"version": "1.1.0", "packages": {"pygame": "pygame-ce", "numpy": "numpy", "moderngl": "moderngl"},
 "files": {
-"CREDITS.md": [2261, "083509f12361b125fefa1af7fd3b251bf4223adf22ad1f4a8e674f5e2d9d5357"],
+"CREDITS.md": [2436, "010ea8a9fdafd25ef6979261b40fc2dc0beb44babd2bb2232b9249e8ba39f558"],
+"LICENSE.txt": [1271, "fdd23ec275dc3eb07a4a64f9cd42311978f2cf7d7152b12878502c7a7d03bb2a"],
 "data/earth.json": [359046, "07b08e6015762fa4b4a8cd855cd42141466b93bd5239045a51ca1b96cb6d5326"],
 "data/earth_ground.jpg": [3966457, "e851b4c3d23c26b8a45bfaf18011c52da7a9c02ebfdf8773d22c2e448cf48e4b"],
+"data/earth_height.npz": [7999290, "0718890c954b77bf8c5192cc4fa9735ca1c3d151c2a258b21596f997f4acb1f9"],
 "data/earth_map.npz": [2296402, "52ff110530965275648337dec4169d9469ee747ef7c6c380abcca80d28814d4a"],
 "data/earth_night.jpg": [321341, "d160beed04e34d98f6dbe66735e0de22de43abcbc44068703e87c82c1663463b"],
 "data/earth_relief.jpg": [11237589, "d55c6e8bc06411fa00ee2931f0596b3847c15f8cb39b58b8bd026aac58872213"],
@@ -34,6 +36,6 @@
 "data/news.json": [407, "9a1640918044b8d1f32a8ce5387b9ab5f0ef9a95b8aac763c96a798573199ba4"],
 "data/table.jpg": [89352, "6577085487ac32f90bf98f4257d95078a9889415854d0f3af6d307038d10acc6"],
 "launcher.py": [12645, "811480964b4c89268ec141b816f62a5f2d28ef3ff59cc18c901aefb858b0fd5f"],
-"orbistellar.py": [981815, "1499f369f61f95689d8b75643ab248ca512878f7218b0d22f6a6119443b91701"],
+"orbistellar.py": [997604, "418bbb6466c15105dda56869893a0c18d37a16cf96370dfd5e1b028ab0f77e6d"],
 "update_config.json": [407, "25b34d46e6d82b71265a0bba951e563e1719df3a7304d1ff7158abb4680e7082"]
 }}

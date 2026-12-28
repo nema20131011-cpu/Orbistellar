@@ -1,4 +1,5 @@
 """Orbistellar - a grand strategy map on a real globe. Starts on 1 January 2026.
+Copyright (c) 2026 Nema (GitHub: nema20131011-cpu). All rights reserved. What you may do with it is in LICENSE.txt.
 Needs: pygame-ce, numpy, moderngl.   py -3 orbistellar.py            play
                                      py -3 orbistellar.py --selftest  check the map and the drawing
                                      py -3 orbistellar.py --shots DIR pictures without opening a window
@@ -15,8 +16,8 @@ except ImportError as err:
     print("Install what it needs with:  py -3 -m pip install pygame-ce numpy moderngl")
     sys.exit(1)
 
-VERSION = "1.0.0"
-TITLE = "Orbistellar"
+VERSION = "1.1.0"
+TITLE = "Orbistellar"; RIGHTS = "© 2026 Nema. All rights reserved."
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "data")
 SETTINGS = os.path.join(HERE, "orbistellar_settings.json"); SAVES = os.path.join(HERE, "saves")
 
@@ -89,8 +90,21 @@ def folk(n): return f"{n / 1e6:.1f} million".replace(".0 ", " ") if n >= 999500 
 
 # ---------------------------------------------------------------- the world: provinces, states, countries
 def wrap_to(v, n): return (v + n / 2) % n - n / 2
+class Hills:                                               # how high the land is, so that mountains stand out of the globe
+    FULL = 9000.                                           # metres; heights are kept as a share of this
+    def __init__(self, path):
+        z = np.load(path); q = z["hi"].astype(np.uint16) << 8 | z["lo"]; self.H, self.W = q.shape; q = np.cumsum(q, 1, dtype=np.uint16)
+        for y in range(1, self.H): q[y] += q[y - 1]
+        self.m = (np.arange(1024, dtype=np.float32) ** 2 / 64 / self.FULL * 65535).clip(0, 65535).astype(np.uint16)[np.minimum(q, 1023)]; self.flat = self.m.ravel(); self.top = float(self.m.max()) / 65535
+        self.tall = z["tall"]                              # the highest place within about 0.7, 2 and 8 degrees: a view ray need not search above it
+    @staticmethod
+    def rise(height): return float(np.interp(math.log10(height), (-1.52, -1.1, -.7, -.12, .35, .85), (3.9, 6., 9., 13., 17., 18.))) * Hills.FULL / 6371009.          # how far a share of 1 lifts the ground, in planet radii. From far away mountains must be drawn larger to be seen
+    def up(self, v):                                       # the share at these places, with the same soft curve between the measured points as on the graphics card
+        v = np.asarray(v, float).reshape(-1, 3); x = (np.arctan2(v[:, 1], v[:, 0]) / (2 * np.pi) + .5) * self.W - .5; y = (.5 - np.arctan2(v[:, 2], np.hypot(v[:, 0], v[:, 1])) / np.pi) * self.H - .5; i, j = np.floor(x), np.floor(y); f, g = x - i, y - j
+        a, b = (np.stack([(1 - t) ** 3, 3 * t ** 3 - 6 * t * t + 4, 3 * (1 - t) ** 3 - 6 * (1 - t) ** 2 + 4, t ** 3], 1) for t in (f, g)); four = np.arange(-1, 3); col = (i.astype(np.int64)[:, None] + four) % self.W; row = np.clip(j.astype(np.int64)[:, None] + four, 0, self.H - 1) * self.W
+        return ((self.flat[row[:, :, None] + col[:, None, :]] * a[:, None, :]).sum(2) * b).sum(1) / (36 * 65535)
 class Border:                                              # a line of points on the map; label: our province next to the step from each point to the following one, -1 where a piece ends
-    def __init__(self, P, label, W, H): self.P, self.label, self.W, self.H, self.made, self.seen = P, label, W, H, [], {}
+    def __init__(self, P, label, W, H): self.P, self.label, self.W, self.H, self.made, self.seen, self.ups = P, label, W, H, [], {}, {}
     def at(self, k):                                       # version k: every next one is smoother and has half the points. Made when it is needed
         while len(self.made) <= k and self.P is not None:
             P, lab = self.P, self.label; end = lab < 0; mid = ~end; mid[1:] &= ~end[:-1]; mid[:1] = False; j = np.flatnonzero(mid)
@@ -99,8 +113,9 @@ class Border:                                              # a line of points on
             self.P = P[keep | end] if len(P) and long.max() > 5 else None; self.label = lab[keep | end]
         return self.made[min(k, len(self.made) - 1)]
     def screen(self, cam, k):                              # where version k is on the screen; armies on the same border share the answer
-        key = cam.matrix.tobytes(), cam.w, cam.h
-        if k not in self.seen or self.seen[k][0] != key: self.seen[k] = key, cam.screen(self.at(k)[0])
+        key = cam.matrix.tobytes(), cam.w, cam.h, cam.hills is None
+        if k not in self.ups and cam.hills: self.ups[k] = cam.hills.up(self.at(k)[0])          # a border climbs over the mountains like the ground itself
+        if k not in self.seen or self.seen[k][0] != key: self.seen[k] = key, cam.screen(self.at(k)[0], self.ups.get(k))
         return self.seen[k][1]
 class Stretch:                                             # the part of a border that belongs to some provinces
     def __init__(self, border, mine): self.border, self.mine, self.made = border, mine, {}; V, on = self.at(3); self.points = V[:-1][on]
@@ -111,6 +126,8 @@ class World:
     def __init__(self, name="earth"):
         z = np.load(os.path.join(DATA, name + "_map.npz")); J = json.load(open(os.path.join(DATA, name + ".json"), encoding="utf8"))
         self.key, self.name, self.radius = name, J["name"], J["radius_km"]; self.W, self.H = J["size"]
+        try: self.hills = Hills(os.path.join(DATA, name + "_height.npz"))
+        except (OSError, ValueError, KeyError, zlib.error): self.hills = None          # without this file the globe is smooth, like that of the Moon
         self.map = np.repeat(z["ids"], z["runs"]).reshape(self.H, self.W)     # which province every pixel belongs to
         self.state, self.terrain, self.area, self.lat, self.lon, self.height, self.near = (z[k] for k in ("state", "terrain", "area", "lat", "lon", "height", "near"))
         self.holder = z["holder"].astype(np.int32)                            # who holds each province now; change it with give()
@@ -3480,7 +3497,8 @@ def accept_far(m, w): return m.accept_far(m.me, w)
 def answer(m, kind, who, yes):                             # your answer to a question
     q = next((q for q in m.asks if q["kind"] == kind and q["who"] == who), None)
     if not q: return
-    m.asks.remove(q); me = m.me; no = lambda text: (m.befriend(me, who, -6), m.to(who, f"{m.name(me)} {text}", m.seat[me], False))
+    m.asks.remove(q); me = m.me
+    def no(text): m.befriend(me, who, -6); m.to(who, f"{m.name(me)} {text}", m.seat[me], False)          # gives back nothing: the screen shows whatever an answer gives back
     if kind == "ceasefire":
         v = m.war_of(me, who)
         if v and yes: m.ceasefire(v)
@@ -3548,11 +3566,36 @@ void main(){ ivec2 c = ivec2(gl_FragCoord.xy) * 2; vec4 s = vec4(0); vec2 uv = g
 GLOBE = LOOK + """
 uniform vec3 uEye, uF, uU, uR, uSun; uniform vec2 uView; uniform float uTan, uC, uPx, uKm, uFar, uNight, uNames, uAurora, uBlack, uTime; uniform vec4 uBlast[4]; uniform int uBlasts; uniform int uMode; uniform uint uHover, uPick, uPickLand;
 uniform sampler2D uFill, uEdge0, uEdge1, uEdge2, uGround, uRelief, uWater, uLights; in vec2 at; out vec4 o;""" + STRIPE + """
+uniform sampler2D uHigh, uTall; uniform mat4 uM; uniform float uLift, uRoom;
 const float PI = 3.14159265;
 float km(float v){ return v * v * 300.; }
 vec4 spline(float f){ float g = 1. - f; return vec4(g*g*g, 3.*f*f*f - 6.*f*f + 4., 3.*g*g*g - 6.*g*g + 4., f*f*f) / 6.; }
 vec4 slope(float f){ float g = 1. - f; return vec4(-g*g, 3.*f*f - 4.*f, -(3.*g*g - 4.*g), f*f) / 2.; }
 float line(float d, float w){ return 1. - smoothstep(w - .6, w + .6, d); }
+vec2 place(vec3 n){ return vec2(atan(n.y, n.x) / (2. * PI) + .5, .5 - asin(clamp(n.z, -1., 1.)) / PI); }
+float high(vec2 uv, float lod){                            // how high the ground is; from near a soft curve instead of flat pieces
+  if (lod >= .5) return textureLod(uHigh, uv, lod).r;
+  vec2 S = vec2(textureSize(uHigh, 0)), t = uv * S - .5, f = fract(t), c = floor(t); vec4 x = spline(f.x), y = spline(f.y); vec2 g = vec2(x.x + x.y, y.x + y.y), a = (c - .5 + vec2(x.y, y.y) / g) / S, b = (c + 1.5 + vec2(x.w, y.w) / (1. - g)) / S;
+  float h = mix(mix(textureLod(uHigh, b, 0.).r, textureLod(uHigh, vec2(a.x, b.y), 0.).r, g.x), mix(textureLod(uHigh, vec2(b.x, a.y), 0.).r, textureLod(uHigh, a, 0.).r, g.x), g.y); return lod <= 0. ? h : mix(h, textureLod(uHigh, uv, lod).r, lod * 2.); }
+vec2 dice(vec2 p){ vec3 q = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+vec3 gully(vec2 p, vec2 dir, float cl){                    // furrows that run downhill, as water cuts them: how high, and how steep to the east and to the south
+  vec2 c = floor(p), f = p - c; vec4 sum = vec4(0);
+  for (int j = -1; j < 3; j++) for (int i = -1; i < 3; i++){ vec2 o_ = vec2(i, j), v = f - o_ - dice(c + o_) * .5, k = v * vec2(cl, 1.); float w = exp(-dot(v, v) * 2.), a = dot(k, dir) * 6.2831853; sum += vec4(cos(a), -sin(a) * dir, 1.) * w; }
+  return sum.xyz / sum.w; }
+// where the view ray d meets the raised ground: moves p there, and gives the direction the ground faces. Nothing changes where the land is flat
+bool climb(vec3 d, float b, float miss, float px, float lod, inout vec3 p, inout float cover, out vec3 wall, out vec2 rise_){
+  vec3 most = texture(uTall, place(normalize(p))).rgb * uLift; float top = most.b, m2 = miss * miss, end = miss < 1. ? sqrt(1. - m2) : 0., way = sqrt(max((1. + top) * (1. + top) - m2, 0.)) - end; wall = normalize(p); rise_ = vec2(0);
+  if (way < .010) top = most.r; else if (way < .033) top = most.g; if (top < px * .3 || miss >= 1. + top) return false;
+  float half_ = sqrt(max((1. + top) * (1. + top) - m2, 0.)), t0 = -b - half_, t1 = miss < 1. ? -b - end : -b + half_, ta = t0, ga = top, t = t0, g = top, best = 1e9, at_ = t1; bool got = false;
+  int n = int(clamp((t1 - t0) / PI * float(textureSize(uHigh, 0).y) / exp2(max(lod, 0.)) * 1.6, 5., 44.));
+  for (int i = 1; i <= n; i++){ t = mix(t0, t1, float(i) / float(n)); vec3 q = uEye + d * t; float r = length(q); g = r - 1. - high(place(q / r), lod) * uLift;
+    if (g <= 0. || (i == n && miss < 1.)){ got = true; break; } if (g < best){ best = g; at_ = t; } ta = t; ga = g; }
+  if (got){ for (int i = 0; i < 5 && ga - g > 1e-7; i++){ float tm = mix(ta, t, clamp(ga / (ga - g), .06, .94)); vec3 q = uEye + d * tm; float r = length(q), e = r - 1. - high(place(q / r), lod) * uLift; if (e <= 0.){ t = tm; g = e; } else { ta = tm; ga = e; } }
+    if (ga > g) t = mix(ta, t, clamp(ga / (ga - g), 0., 1.)); p = uEye + d * t; cover = max(cover, smoothstep(0., px, length(p) - 1.)); }
+  else { p = uEye + d * at_; cover = max(cover, 1. - smoothstep(0., px, best)); }          // a mountain on the edge of the globe, seen against the sky
+  vec3 u = normalize(p), e = normalize(vec3(-u.y, u.x, 1e-6)); vec2 s = vec2(1. / float(textureSize(uHigh, 0).y)) * exp2(max(lod, 0.)), uv = place(u); float cl = max(length(u.xy), .02); s.x *= .5 / cl;
+  rise_ = vec2(high(uv + vec2(s.x, 0.), lod) - high(uv - vec2(s.x, 0.), lod), high(uv - vec2(0., s.y), lod) - high(uv + vec2(0., s.y), lod)) / (2. * PI * s.y);          // to the east and to the north
+  wall = normalize(u - (e * rise_.x + cross(u, e) * rise_.y) * uLift); return true; }
 void main(){
   vec2 s = (at * 2. - 1.) * vec2(uView.x / uView.y, 1.) * uTan; vec3 d = normalize(uF + uR * s.x + uU * s.y);
   float b = dot(uEye, d), q = b * b - uC; vec3 foot = uEye - b * d; float miss = length(foot);                              // how close the view ray passes the middle
@@ -3561,7 +3604,10 @@ void main(){
   vec3 rim = foot / max(miss, 1e-5); float sunny = smoothstep(-.35, .5, dot(rim, uSun)); float up = max(miss - 1., 0.);
   vec3 sky = vec3(.30, .52, .86) * (exp(-up * 55.) * .62 + exp(-up * 14.) * .13) * (b < 0. ? 1. : 0.) * mix(.16, 1., sunny);
   float sd = max(dot(d, uSun), 0.); sky += vec3(1., .93, .8) * (pow(sd, 22000.) * 3. + pow(sd, 700.) * .35 + pow(sd, 24.) * .05) * (1. - cover);
-  vec3 p = uEye + d * (-b - sqrt(max(q, 0.))); vec3 dx = dFdx(p), dy = dFdy(p);
+  vec3 p = uEye + d * (-b - sqrt(max(q, 0.))), dx = dFdx(p), dy = dFdy(p), ax = dFdx(d), ay = dFdy(d), wall = vec3(0); float lod = 0.; vec2 rise_ = vec2(0);
+  if (uLift > 0. && b < 0. && miss < 1. + uLift){ lod = log2(max(px / PI * float(textureSize(uHigh, 0).y), .01)); lod = max(lod, 0.) + 1.7 * smoothstep(.42, .08, miss < 1. ? sqrt(1. - miss * miss) : 0.);          // calmer towards the edge of the globe
+    if (climb(d, b, miss, px, lod, p, cover, wall, rise_)){       // how far one step on the screen goes on the slope
+      float T = distance(p, uEye), f = min(dot(wall, d), -.10); vec3 u = normalize(p); dx = T * (ax - d * dot(wall, ax) / f); dy = T * (ay - d * dot(wall, ay) / f); dx -= u * dot(u, dx); dy -= u * dot(u, dy); } }
   if (cover <= 0.){ o = vec4(sky, 0.); return; }
   vec3 n = normalize(p); float r2 = max(dot(n.xy, n.xy), 1e-8), cl = sqrt(r2);
   vec2 uv = vec2(atan(n.y, n.x) / (2. * PI) + .5, .5 - asin(clamp(n.z, -1., 1.)) / PI);
@@ -3573,7 +3619,8 @@ void main(){
   float wide = clamp(1. - tpp * .02, .55, 1.);
   float lC = line(toOwner / kmpp, 1.15 * wide) * .95, lS = line(toState / kmpp, .75) * .55 * (1. - smoothstep(3.5, 7., tpp)), lK = line(toCoast / kmpp, .8 * wide) * .8, lP = 0., lW = 0., hot = 0.;
   uint id = texelFetch(uMap, ivec2(int(uv.x * float(uSize.x)) & (uSize.x - 1), clamp(int(uv.y * float(uSize.y)), 0, uSize.y - 1)), 0).r; float ring = 0.;
-  float close = 1. - smoothstep(1., 1.9, tpp), wet = texelFetch(uWater, ivec2(gl_FragCoord.xy), 0).r;
+  float close = 1. - smoothstep(1., 1.9, tpp), wet = 0.;
+  if (uRoom > 0.){ vec4 flat_ = uM * vec4(n, 1.); wet = texture(uWater, flat_.xy / flat_.w / uRoom * .5 + .5).r; }          // rivers are drawn on a smooth globe: look where this piece of ground lies there
   if (close > 0.){                                        // near the ground: smooth curves through the pixel map
     vec2 t = uv * vec2(uSize) - .5; vec2 f = fract(t); ivec2 c = ivec2(floor(t)); vec4 wx = spline(f.x), wy = spline(f.y), gx = slope(f.x), gy = slope(f.y);
     uint who[16]; vec3 sum[16]; int n16 = 0;
@@ -3590,14 +3637,27 @@ void main(){
     col = mix(col, la ? paint(a, n, uMode, id) : col, close); landy = mix(landy, la ? 1. : 0., close);
   }
   uvec4 me = prov(id); vec3 ground = textureGrad(uGround, uv, ux, uy).rgb, rel = textureGrad(uRelief, uv, ux, uy).rgb; float water = wet;
-  vec2 tilt = -(rel.rg * 2. - 1.); vec3 bump = vec3(-tilt, sqrt(max(1. - dot(tilt, tilt), .02)));       // east, north, up
-  float shade = dot(bump, normalize(vec3(-.62, .62, .9))) / .717;                                       // light from the upper left, as on paper maps
+  vec2 tilt = -(rel.rg * 2. - 1.); if (uLift > 0.){ tilt *= 1. + .32 * min(lod, 3.2); tilt /= max(1., length(tilt) / .97); }          // from far away the slopes are averaged, so they are drawn stronger
+  vec3 bump = vec3(-tilt, sqrt(max(1. - dot(tilt, tilt), .02)));       // east, north, up
+  float shade = dot(bump, normalize(vec3(-.62, .62, .9))) / .717, ridge = 0., dim = 0., steep = 0., snow = 0.;      // light from the upper left, as on paper maps
+  if (uLift > 0. && landy > 0.){                          // mountains: bright ridges, dark valleys, and the shadow they throw
+    float here = high(uv, lod), w = exp2(lod) / float(textureSize(uHigh, 0).y), kmt = w * PI * uKm; ridge = clamp((here - textureLod(uHigh, uv, lod + 2.6).r) * 9000. / (150. + 90. * lod), -1., 1.); vec2 to = vec2(-.7071 * .5 / cl, -.7071) * w;
+    for (int i = 1; i < 8; i++){ float s_ = float(i) * 1.25; dim = max(dim, (high(uv + to * s_, lod) - here) * 9000. / (kmt * s_) - 6. * s_ * s_ / 60.); }
+    dim = smoothstep(26., 130., dim); steep = smoothstep(.20, .66, length(tilt));
+    float near_ = smoothstep(2.2, .9, kmpp);
+    if (near_ > 0.){                         // from near: ridges and furrows that the height picture is too coarse for
+      vec2 t0 = tilt / sqrt(max(1. - dot(tilt, tilt), .04)), sl = mix(t0, rise_ * 9000. / uKm / 42., near_) * vec2(1., -1.), add = vec2(0); float S = 12., amp = 1.35 * steep, cut = 0.;
+      if (steep > 0.) for (int i = 0; i < 6; i++){ float see = smoothstep(3.5, 9., S / kmpp); if (see <= 0.) break; vec2 g = sl + add * 1.1; float l = length(g); vec2 dir = vec2(-g.y, g.x) / max(l, 1e-4) * min(1., .35 + l * .5);
+        vec3 r = gully(uv * vec2(2., 1.) * PI * uKm / S + 17.3 * float(i), dir, cl); add += r.yz * amp * see * min(1.6, .5 + l * .45); cut += r.x * see * .55 / float(i + 1); S *= .52; amp *= .71; }
+      sl += add; sl /= max(1., length(sl) / 3.4); vec3 b2 = normalize(vec3(-sl.x, sl.y, 1.)); shade = mix(shade, dot(b2, normalize(vec3(-.62, .62, .9))) / .717, near_); ridge = clamp(ridge + cut * .55 * steep * near_, -1., 1.); }
+    float la = abs(uv.y - .5) * 180., line_ = mix(mix(5600., 2750., smoothstep(32., 47., la)), 900., smoothstep(46., 70., la)); snow = smoothstep(line_ - 150., line_ + 900., here * 9000. + 520. * ridge + 200. * (shade - 1.)) * max(smoothstep(.10, .34, length(tilt)), smoothstep(120., 520., (here - textureLod(uHigh, uv, lod + 4.6).r) * 9000.)); }
   float lum = dot(ground, vec3(.3, .55, .15)), body = .66 + min(lum, .46) * 1.05;
   // land in country colours: strongest along the border, a little ground showing through further in
   float inside = min(mix(toOwner, 300., step(299., toOwner)), toCoast), glow = 1. - smoothstep(0., clamp(30. * kmpp, 10., 170.), inside);
   vec3 land;
   if (uMode == 2){ land = pow(ground, vec3(.82)) * 1.35 * mix(.62, 1.3, clamp(shade * .5, 0., 1.)); land = mix(land, col, glow * .5); }
-  else { vec3 soft = mix(col, col * body, .6); land = mix(soft, col * .9, glow); land *= mix(1., shade, .42 - .16 * glow); }
+  else { vec3 soft = mix(col, col * body, .6); land = mix(soft, col * .9, glow); land *= mix(1., uLift > 0. && shade < .45 ? .12 + .33 * exp((shade - .45) / .33) : shade, (uLift > 0. ? .42 + .10 * steep : .42) - .16 * glow); }
+  land *= (1. + .16 * ridge * (1. - .4 * glow)) * (1. - .24 * dim * (1. - .4 * glow)); land = mix(land, vec3(.93, .95, .98) * mix(.62, 1.04, clamp(shade * .75, 0., 1.)) * (1. - .2 * dim), snow * (uMode == 2 ? .55 : .46) * (1. - .55 * glow));          // snow on the high mountains
   land = mix(land, vec3(.115, .215, .315), water * .82);
   float depth = clamp((127. - rel.b * 255.) / 126., 0., 1.);
   vec3 sea = mix(vec3(.205, .315, .395), vec3(.075, .125, .19), pow(depth, .7)); sea *= mix(1., shade, .38); sea = mix(sea, vec3(.33, .43, .49), .5 * (1. - smoothstep(0., clamp(7. * kmpp, 4., 60.), toCoast)));
@@ -3636,8 +3696,8 @@ LAKE_V = "#version 330\nuniform mat4 uM; uniform vec3 uEye; in vec3 a; out float
 STARS_V = "#version 330\nuniform mat4 uM; in vec4 star; out float v; void main(){ gl_Position = uM * vec4(star.xyz, 0.); gl_Position.z = 0.; v = star.w; gl_PointSize = 1.4 + star.w * 2.1; }"
 STARS_F = "#version 330\nin float v; out vec4 o; void main(){ float r = length(gl_PointCoord - .5) * 2.; o = vec4(vec3(.88, .92, 1.) * (.3 + v * .9) * (1. - smoothstep(.5, 1., r)), 1.); }"
 NAME_V = """#version 330
-uniform mat4 uM; uniform vec3 uEye; uniform float uFocal, uShow; in vec3 pos; in vec2 uv; in vec4 col; in vec3 mid; in vec3 rule; out vec2 t; out vec4 k;
-void main(){ gl_Position = uM * vec4(pos * 1.0004, 1.); t = uv; float dist = distance(uEye, mid), px = rule.x * uFocal / dist; vec3 v = normalize(uEye - pos);
+uniform mat4 uM; uniform vec3 uEye; uniform float uFocal, uShow, uLift; uniform sampler2D uHigh; in vec3 pos; in vec2 uv; in vec4 col; in vec3 mid; in vec3 rule; out vec2 t; out vec4 k;
+void main(){ float up = uLift > 0. ? textureLod(uHigh, vec2(atan(pos.y, pos.x) / 6.2831853 + .5, .5 - asin(clamp(pos.z, -1., 1.)) / 3.14159265), 4.).r * uLift : 0.; gl_Position = uM * vec4(pos * (1.0004 + up), 1.); t = uv; float dist = distance(uEye, mid), px = rule.x * uFocal / dist; vec3 v = normalize(uEye - pos);
   float near = 1. - smoothstep(rule.z * .7, rule.z, px), far = smoothstep(rule.y * .75, rule.y, px), face = smoothstep(.04, .3, dot(v, pos)); k = vec4(col.rgb, col.a * near * far * face * uShow); }"""
 NAME_F = "#version 330\nuniform sampler2D uAtlas; in vec2 t; in vec4 k; out vec4 o; void main(){ float a = texture(uAtlas, t, -.4).r; if (a * k.a < .004) discard; o = vec4(k.rgb, k.a * smoothstep(.12, .8, a)); }"
 UI_V = "#version 330\nuniform vec2 uView; in vec2 pos; in vec2 uv; in vec4 col; out vec2 t; out vec4 k; void main(){ gl_Position = vec4(pos / uView * vec2(2, -2) + vec2(-1, 1), 0, 1); t = uv; k = col; }"
@@ -3666,6 +3726,7 @@ class Painter:
             if one: raw = pygame.image.tobytes(s.convert(24) if s.get_bitsize() != 24 else s, "RGB"); raw = np.frombuffer(raw, np.uint8)[::3].tobytes()
             else: raw = pygame.image.tobytes(s, "RGB")
             t = self.pics[k] = ctx.texture(s.get_size(), 1 if one else 3, raw, alignment=1); self.smooth(t)
+        if world.hills: q = world.hills; self.high = ctx.texture((q.W, q.H), 1, q.m, dtype="nu2", alignment=1); self.smooth(self.high); self.high.anisotropy = 1.; self.tall = ctx.texture(q.tall.shape[1::-1], 4, q.tall.tobytes(), dtype="nu2"); self.tall.filter = (moderngl.NEAREST, moderngl.NEAREST); self.tall.repeat_y = False
         self.mode = mode; self.done = None; self.redraw(True)
         rng = np.random.default_rng(12); n = 9000; v = rng.normal(size=(n, 3)); band = rng.random(n) < .45; pole = np.array([.45, -.35, .82]); v[band] -= (v[band] @ pole)[:, None] * pole * .86; v /= np.linalg.norm(v, axis=1)[:, None]
         s = np.column_stack([v, np.clip(rng.pareto(1.9, n) * .3, 0.05, 1)]).astype("f4"); self.stars = ctx.vertex_array(self.p["stars"], [(ctx.buffer(s.tobytes()), "4f", "star")])
@@ -3719,29 +3780,30 @@ class Painter:
         for (x0, y0, x1, y1), mx, my, b in boxes:
             for sh in scissors(f, x0 - 1, y0 - 1, x1 + 2, y1 + 2): self.quad["fill"].render(vertices=3)
         self.smooth(self.edge[0]); self.smooth(self.fill); w.dirty = rest; self.done = None if rest else w.version       # a whole country changes colour within a few pictures
+    high = tall = None; raised = True; ROOM = 1.25            # the heights; are the mountains switched on; how much more than the screen the picture of the rivers shows
     blasts = ()                                            # nuclear explosions that can still be seen: (where, how many seconds ago)
     sky = 0., 0., 0.                                       # the solar storm: northern lights, broken power grids, and a clock for the shimmer
     def set_names(self, data, atlas):
         self.atlas = atlas; self.names = [self.ctx.vertex_array(self.p["name"], [(self.ctx.buffer(d.astype("f4").tobytes()), "3f 2f 4f 3f 3f", "pos", "uv", "col", "mid", "rule")]) if len(d) else None for d in data]
     def draw(self, target, cam, sun, hover=0, pick=0, pick_land=0, names=True, night=True):
-        ctx = self.ctx; m = tuple(cam.matrix.T.astype("f4").ravel()); ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
-        if self.water is None or self.water.size != (cam.w, cam.h):
-            for x in (self.water, self.wet) if self.water else (): x.release()
-            self.water = ctx.texture((cam.w, cam.h), 1); self.multi = ctx.renderbuffer((cam.w, cam.h), 1, samples=4); self.wet = ctx.framebuffer([self.multi]); self.plain = ctx.framebuffer([self.water])
-        self.wet.use(); self.wet.clear(0, 0, 0, 0)
+        ctx = self.ctx; m = tuple(cam.matrix.T.astype("f4").ravel()); ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE); lift = Hills.rise(cam.height) if self.high and self.raised else 0.; room = self.ROOM if lift else 1.; wide = round(cam.w * room), round(cam.h * room); M = cam.matrix.copy(); M[:2] /= room; mw = tuple(M.T.astype("f4").ravel())
+        if self.water is None or self.water.size != wide:
+            for x in (self.water, self.wet, self.multi, self.plain) if self.water else (): x.release()
+            self.water = ctx.texture(wide, 1); self.water.repeat_x = self.water.repeat_y = False; self.multi = ctx.renderbuffer(wide, 1, samples=4); self.wet = ctx.framebuffer([self.multi]); self.plain = ctx.framebuffer([self.water])
+        self.wet.use(); ctx.viewport = (0, 0, *wide); self.wet.clear(0, 0, 0, 0)
         if cam.height < 2.2:
-            ctx.enable(moderngl.BLEND); ctx.blend_equation = moderngl.MAX; ctx.blend_func = moderngl.ONE, moderngl.ONE; p = self.p["river"]; self.set(p, uM=m, uEye=tuple(cam.eye), uView=(cam.w, cam.h), uWide=float(np.interp(math.log10(cam.height), [-1.5, -.9, -.3, .3], [5., 2.7, 1.5, .9])) * cam.h / 1080, uSmall=float(np.interp(math.log10(cam.height), [-1.3, -.8, -.3, .3], [0., .2, .5, .8]))); self.rivers.render(moderngl.POINTS)
-            p = self.p["lake"]; self.set(p, uM=m, uEye=tuple(cam.eye)); self.lakes.render(moderngl.TRIANGLES); ctx.blend_equation = moderngl.FUNC_ADD
+            ctx.enable(moderngl.BLEND); ctx.blend_equation = moderngl.MAX; ctx.blend_func = moderngl.ONE, moderngl.ONE; p = self.p["river"]; self.set(p, uM=mw, uEye=tuple(cam.eye), uView=wide, uWide=float(np.interp(math.log10(cam.height), [-1.5, -.9, -.3, .3], [5., 2.7, 1.5, .9])) * cam.h / 1080, uSmall=float(np.interp(math.log10(cam.height), [-1.3, -.8, -.3, .3], [0., .2, .5, .8]))); self.rivers.render(moderngl.POINTS)
+            p = self.p["lake"]; self.set(p, uM=mw, uEye=tuple(cam.eye)); self.lakes.render(moderngl.TRIANGLES); ctx.blend_equation = moderngl.FUNC_ADD
         ctx.copy_framebuffer(self.plain, self.wet)
         target.use(); ctx.viewport = (0, 0, cam.w, cam.h); ctx.clear(.012, .015, .022); ctx.disable(moderngl.DEPTH_TEST); ctx.enable(moderngl.BLEND); ctx.blend_func = moderngl.ONE, moderngl.ONE; ctx.enable(moderngl.PROGRAM_POINT_SIZE)
         p = self.p["stars"]; self.set(p, uM=m); self.stars.render(moderngl.POINTS)
         ctx.blend_func = moderngl.ONE, moderngl.ONE_MINUS_SRC_ALPHA; p = self.p["globe"]; t = self.pics
-        self.bind(p, uMap=self.map, uProv=self.prov, uColor=self.color, uFill=self.fill, uEdge0=self.edge[0], uEdge1=self.edge[1], uEdge2=self.edge[2], uGround=t["ground"], uRelief=t["relief"], uWater=self.water, uLights=t["night"])
+        self.bind(p, uMap=self.map, uProv=self.prov, uColor=self.color, uFill=self.fill, uEdge0=self.edge[0], uEdge1=self.edge[1], uEdge2=self.edge[2], uGround=t["ground"], uRelief=t["relief"], uWater=self.water, uLights=t["night"], uHigh=self.high or t["relief"], uTall=self.tall or t["relief"]); self.set(p, uM=m, uLift=lift, uRoom=room)
         far = ease(.25, 1.6, cam.height)
         self.set(p, uSize=(self.w.W, self.w.H), uEye=tuple(cam.eye), uF=tuple(cam.f), uU=tuple(cam.u), uR=tuple(cam.r), uSun=tuple(sun), uView=(cam.w, cam.h), uTan=math.tan(FOV / 2), uC=float(cam.eye @ cam.eye - 1), uPx=2 * math.tan(FOV / 2) / cam.h,
                  uKm=self.w.radius, uFar=far, uNight=(.28 + .6 * far) if night else 0., uAurora=self.sky[0], uBlack=self.sky[1], uTime=self.sky[2], uBlasts=len(self.blasts), uMode=self.mode, uHover=hover, uPick=pick, uPickLand=pick_land); self.blasts and p["uBlast"].write(np.array([[*v, a] for v, a in self.blasts[:4]] + [[0.] * 4] * (4 - len(self.blasts)), "f4").tobytes()); self.quad["globe"].render(vertices=3)
         if self.names and names is not None:
-            ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA; p = self.p["name"]; self.bind(p, uAtlas=self.atlas)
+            ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA; p = self.p["name"]; self.bind(p, uAtlas=self.atlas, uHigh=self.high or t["relief"]); self.set(p, uLift=lift)
             for i, v in enumerate(self.names):
                 if v and (i == 0 or names): self.set(p, uM=m, uEye=tuple(cam.eye), uFocal=cam.h / 2 / math.tan(FOV / 2), uShow=1.); v.render(moderngl.TRIANGLES)
     def lay_table(self, ui, cam, target, view, size):       # the picture behind the focus tree: made once when the tree opens
@@ -3819,10 +3881,10 @@ class FarPainter(Painter):
     def draw(self, target, cam, sun, hover=0, pick=0, names=True, night=True, dim=1.):
         ctx = self.ctx; m = tuple(cam.matrix.T.astype("f4").ravel()); target.use(); ctx.viewport = (0, 0, cam.w, cam.h); ctx.clear(.006, .007, .010); ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE); ctx.enable(moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE); ctx.blend_func = moderngl.ONE, moderngl.ONE; p = self.p["stars"]; self.set(p, uM=m); self.stars.render(moderngl.POINTS)
         self.behind and self.behind(); target.use(); ctx.viewport = (0, 0, cam.w, cam.h); ctx.enable(moderngl.BLEND); ctx.blend_func = moderngl.ONE, moderngl.ONE_MINUS_SRC_ALPHA; p = self.p["globe"]; t = self.pics; far_ = ease(.25, 1.6, cam.height)
-        self.bind(p, uMap=self.map, uProv=self.prov, uColor=self.color, uFill=self.fill, uEdge0=self.edge[0], uEdge1=self.edge[1], uEdge2=self.edge[2], uGround=t["ground"], uRelief=t["relief"], uWater=self.dry)
+        self.bind(p, uMap=self.map, uProv=self.prov, uColor=self.color, uFill=self.fill, uEdge0=self.edge[0], uEdge1=self.edge[1], uEdge2=self.edge[2], uGround=t["ground"], uRelief=t["relief"], uWater=self.dry, uHigh=t["relief"], uTall=t["relief"]); self.set(p, uLift=0., uRoom=0.)
         self.set(p, uSize=(self.w.W, self.w.H), uEye=tuple(cam.eye), uF=tuple(cam.f), uU=tuple(cam.u), uR=tuple(cam.r), uSun=tuple(sun), uView=(cam.w, cam.h), uTan=math.tan(FOV / 2), uC=float(cam.eye @ cam.eye - 1), uPx=2 * math.tan(FOV / 2) / cam.h, uKm=self.w.radius, uNight=(.5 + .45 * far_) if night else 0., uMode=0, uHover=hover, uPick=pick, uAir=AIR[self.mars], uMars=self.mars, uDim=dim); self.quad["globe"].render(vertices=3)
         if self.names and names:
-            ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA; p = self.p["name"]; self.bind(p, uAtlas=self.atlas)
+            ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA; p = self.p["name"]; self.bind(p, uAtlas=self.atlas, uHigh=t["relief"]); self.set(p, uLift=0.)
             for v in self.names: self.set(p, uM=m, uEye=tuple(cam.eye), uFocal=cam.h / 2 / math.tan(FOV / 2), uShow=1.); v.render(moderngl.TRIANGLES)
     behind = None
 class Balls:                                               # small globes on the screen
@@ -4003,7 +4065,7 @@ class Window:                                              # the eye next to a s
 
 # ---------------------------------------------------------------- the eye above the planet; north is always up
 class Camera:
-    least, most = NEAREST, FARTHEST
+    least, most = NEAREST, FARTHEST; hills = None          # with hills the ground is where the mountains lift it
     def __init__(self, w, h, lat=47, lon=14, height=2.4): self.w, self.h, self.lat, self.lon, self.height = w, h, lat, lon, height; self.update()
     def update(self):
         self.lat = max(-86, min(86, self.lat)); self.lon = wrap(self.lon); self.height = max(self.least, min(self.most, self.height))
@@ -4012,13 +4074,23 @@ class Camera:
         near, far = self.height * .1, self.height + 3; t = math.tan(FOV / 2); V = np.eye(4); V[0, :3], V[1, :3], V[2, :3] = self.r, self.u, -self.f; V[:3, 3] = -V[:3, :3] @ self.eye
         P = np.zeros((4, 4)); P[0, 0] = self.h / self.w / t; P[1, 1] = 1 / t; P[2, 2] = -(far + near) / (far - near); P[2, 3] = -2 * far * near / (far - near); P[3, 2] = -1; self.matrix = P @ V
     def ray(self, x, y): t = math.tan(FOV / 2); d = self.f + self.r * ((x + .5) / self.w * 2 - 1) * t * self.w / self.h + self.u * (1 - (y + .5) / self.h * 2) * t; return d / np.linalg.norm(d)
-    def hit(self, x, y):                                   # the point of the planet under a screen position, or None
-        d = self.ray(x, y); b = float(self.eye @ d); q = b * b - float(self.eye @ self.eye) + 1; return self.eye + d * (-b - math.sqrt(q)) if q > 0 and b < 0 else None
-    def screen(self, v):                                   # many points of the planet -> screen x, y and whether they face us
+    def over(self, v): return 1 + Hills.rise(self.height) * float(self.hills.up(v)[0]) if self.hills else 1.          # how far the ground there is from the middle of the planet
+    def hit(self, x, y, r=None):                           # the point of the planet under a screen position, or None. r: on a smooth ball of this size, without the mountains
+        d = self.ray(x, y); b = float(self.eye @ d); away = float(self.eye @ self.eye) - b * b; q = (r or 1.) ** 2 - away
+        if q <= 0 or b >= 0: return None
+        t = -b - math.sqrt(q)
+        if self.hills and r is None:                       # walk along the view ray until it goes into the ground
+            k = Hills.rise(self.height); a = -b - math.sqrt((1 + k * self.hills.top) ** 2 - away); n = max(4, min(64, int((t - a) / math.pi * self.hills.H * 1.5) + 2))
+            for m in (n, 8):
+                s = np.linspace(a, t, m); P = self.eye + s[:, None] * d; r_ = np.linalg.norm(P, axis=1); g = r_ - 1 - k * self.hills.up(P); i = max(1, int(np.argmax(g <= 0))) if (g <= 0).any() else m - 1; a, t = float(s[i - 1]), float(s[i])
+            e, f = float(g[i - 1]), float(g[i]); t = a + (t - a) * max(0., min(1., e / (e - f))) if e > f else t
+        p = self.eye + d * t; return p / np.linalg.norm(p)
+    def screen(self, v, up=None):                          # many points of the planet -> screen x, y and whether they face us. up: how high the ground is there, if that is known already
+        if self.hills: v = v * (1 + Hills.rise(self.height) * (self.hills.up(v) if up is None else up))[:, None]
         c = np.column_stack([v, np.ones(len(v))]) @ self.matrix.T; w = np.where(c[:, 3] > 1e-6, c[:, 3], 1e-6); return (c[:, 0] / w + 1) / 2 * self.w, (1 - c[:, 1] / w) / 2 * self.h, (v @ self.eye > 1.0005) & (c[:, 3] > 1e-6)
     def hold(self, point, x, y):                           # turn the planet until this point sits under the cursor again
         for _ in range(4):
-            p = self.hit(x, y)
+            p = self.hit(x, y, self.over(point))
             if p is None: return
             (a, b), (c, d) = latlon(point), latlon(p); k = 1. if abs(c) < 80 else .3; self.lat += max(-20, min(20, a - c)); self.lon += max(-25, min(25, wrap(b - d))) * k; self.update()
 
@@ -4577,7 +4649,7 @@ class Guest:
         if self.stage == "gone": return
         if self.stage == "call":
             r, w, x = select.select([], [self.sock], [self.sock], 0)
-            if x or now - self.start > 8: self.lose("Nobody answers at this address. Is your friend hosting, and are you both in the same Radmin network? Windows may also ask your friend to allow Python in the firewall."); return
+            if x or now - self.start > 8: self.lose("Nobody answers at this address. Is your friend hosting, and are you both in the same Radmin network? Windows may also ask your friend to allow Orbistellar or Python in the firewall."); return
             if not w: return
             if self.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR): self.lose("Nobody hosts a game at this address."); return
             self.line = Line(self.sock, 1 << 26); self.stage = "knock"; self.line.tell("hello", v=VERSION, who=self.who, map=self.g.w.sign, trees=trees_sign())
@@ -4970,14 +5042,15 @@ def part_model(j, world):
 def way_model(world): m = Mesh(); tunnel(m, (0, 0, .01), (1, 0, .01), .07, tuple(v * .88 for v in GROUNDS[world]), n=8); return m
 class Game(Outside):
     def __init__(self, ctx, size, target, settings=None):
-        self.ctx, self.target = ctx, target; self.set = dict(names=True, night=True, full=False, papers=True); self.set.update(settings or {}); self.w = World("earth"); self.p = Painter(ctx, self.w); self.letters = Lettering(ctx, self.w); self.seaname = self.letters.waters()
-        self.p.set_names([self.seaname, self.letters.countries()], self.letters.atlas); self.cam = Camera(*size); self.ui = UI(ctx, max(.8, size[1] / 1080)); self.goal = self.cam.height; self.anchor = None; self.drag = None; self.spin = np.zeros(2); self.mouse = (size[0] // 2, size[1] // 2); self.over_ui = False
+        self.ctx, self.target = ctx, target; self.set = dict(names=True, night=True, full=False, papers=True, hills=True); self.set.update(settings or {}); self.w = World("earth"); self.p = Painter(ctx, self.w); self.letters = Lettering(ctx, self.w); self.seaname = self.letters.waters()
+        self.p.set_names([self.seaname, self.letters.countries()], self.letters.atlas); self.cam = Camera(*size); self.raise_land(); self.ui = UI(ctx, max(.8, size[1] / 1080)); self.goal = self.cam.height; self.anchor = None; self.drag = None; self.spin = np.zeros(2); self.mouse = (size[0] // 2, size[1] // 2); self.over_ui = False
         self.hover = self.pick = 0; self.menu = False; self.hot = []; self.sun_lon = 25.; self.quit = False; self.want_full = None; self.names_version = 0
-        c = self.w.cities; self.cv = unit(np.array([q[1] for q in c]), np.array([q[2] for q in c])); pop = np.array([q[3] for q in c], float); cap = np.array([q[4] for q in c], bool); self.crank = pop + cap * 4e6; self.cap = cap; self.corder = np.argsort(-self.crank)
+        c = self.w.cities; self.cv = unit(np.array([q[1] for q in c]), np.array([q[2] for q in c])); self.cup = self.w.hills.up(self.cv) if self.w.hills else None; pop = np.array([q[3] for q in c], float); cap = np.array([q[4] for q in c], bool); self.crank = pop + cap * 4e6; self.cap = cap; self.corder = np.argsort(-self.crank)
         self.facts = None; self.stage = "pick"; self.country = self.chosen = 0; self.clock = Clock(); self.trip = None; self.settle = 0.; self.search = ""; self.scroll = 0; self.sure = False; self.note = ("", 0.); self.time = 0.; self.card_facts = None; self.saves = read_saves(self.w)
         self.w.dirty = []; self.sim = Sim(self.w); self.fresh = True; self.tab = None; self.aim = None; self.sel = []; self.stacks = []; self.plan = None; self.resort = False; self.lines = {}; self.shown = None; self.namer = None; self.ghost = (None, None); self.askwar = 0; self.scrap = False; self.feed = []; self.heard = 0; self.named = 0.; self.boxing = None; self.lastclick = (0., None); self.daynow = -1; self.oldmode = None; self.writing = None; self.answer = ""
         self.order = sorted(range(1, len(self.w.countries)), key=lambda i: plain(self.w.countries[i]["name"])); self.words = {i: plain(self.w.countries[i]["name"]) + " " + ALIASES.get(self.w.countries[i]["name"], "") for i in self.order}
         self.key = read_key(); self.start_outside(); tidy()
+    def raise_land(self): self.p.raised = self.set["hills"]; self.cam.hills = self.w.hills if self.set["hills"] else None          # mountains stand out of the globe, or everything is smooth
     # ---- the admin menu
     key, admin, adminpage, newkind, newmany = None, False, 0, 0, 5; hostpower = False          # hostpower: the host may use it too, as long as everybody can see that
     @property
@@ -5397,9 +5470,9 @@ class Game(Outside):
     def cities(self):
         if not self.set["names"]: return
         c, ui = self.cam, self.ui; h = c.height
-        if h <= .56: ui.again("cities", (c.matrix.tobytes(), c.w, c.h), self.towns)
+        if h <= .56: ui.again("cities", (c.matrix.tobytes(), c.w, c.h, c.hills is None), self.towns)
     def towns(self):
-        c, ui = self.cam, self.ui; h = c.height; least = 10 ** np.interp(math.log10(h), [-1.5, -1.15, -.75, -.4, -.07], [3.6, 4.7, 5.75, 6.45, 6.62]); x, y, face = c.screen(self.cv); k = ui.k; ok = face & (x > -20) & (x < c.w + 20) & (y > 0) & (y < c.h) & (self.crank >= least); fade = 1 - ease(.4, .56, h)
+        c, ui = self.cam, self.ui; h = c.height; least = 10 ** np.interp(math.log10(h), [-1.5, -1.15, -.75, -.4, -.07], [3.6, 4.7, 5.75, 6.45, 6.62]); x, y, face = c.screen(self.cv, self.cup); k = ui.k; ok = face & (x > -20) & (x < c.w + 20) & (y > 0) & (y < c.h) & (self.crank >= least); fade = 1 - ease(.4, .56, h)
         taken = []; n = 0
         for i in self.corder[ok[self.corder]][:260]:
             name = self.w.cities[i][0]; cap = self.cap[i]; px = 17 if cap else 15; w = ui.width(name, px, bool(cap)); X, Y = float(x[i]), float(y[i]); r = (X - 6 * k, Y - 10 * k, X + 12 * k + w, Y + 10 * k)
@@ -5488,7 +5561,7 @@ class Game(Outside):
     def wide(self, s, x, y, w, act, main=False):            # a button as wide as its panel; the main one is filled
         ui, k = self.ui, self.ui.k; h = 44 * k; over = x <= self.mouse[0] < x + w and y <= self.mouse[1] < y + h; ui.box(x, y, w, h, ((232, 199, 130) if over else BRASS) if main else (50, 58, 68) if over else LINE); ui.text(s, x + w / 2, y + 10 * k, 19, (22, 19, 12) if main else INK, True, side=.5); self.hot.append(((x, y, w, h), act))
     def start_panel(self):                                 # left: title, search, every country
-        w, ui, k, c = self.w, self.ui, self.ui.k, self.cam; x, y, W, H = 20 * k, 20 * k, 380 * k, c.h - 40 * k; pad = 20 * k; ui.box(x, y, W, H, PANEL); self.hot.append(((x, y, W, H), None)); ui.text(TITLE, x + pad, y + 10 * k, 46, INK, "title"); n = self.net if self.away else None; a, b = (f"{n.people[0][1] if n.people else 'Your friend'}'s game, {day_text(self.clock.now)}", "Choose a country that no player leads.") if n else ("You host: friends can come in", "as soon as you have chosen a country.") if self.hosting else ("Choose the country you will lead,", "in this list or on the globe."); ui.text(a, x + pad, y + 74 * k, 18, BRASS if n or self.hosting else DIM); ui.text(b, x + pad, y + 96 * k, 18, DIM)
+        w, ui, k, c = self.w, self.ui, self.ui.k, self.cam; x, y, W, H = 20 * k, 20 * k, 380 * k, c.h - 40 * k; pad = 20 * k; ui.text(f"{TITLE} {VERSION}   {RIGHTS}", x + W + 16 * k, c.h - 42 * k, 15, DIM, halo=.8); ui.box(x, y, W, H, PANEL); self.hot.append(((x, y, W, H), None)); ui.text(TITLE, x + pad, y + 10 * k, 46, INK, "title"); n = self.net if self.away else None; a, b = (f"{n.people[0][1] if n.people else 'Your friend'}'s game, {day_text(self.clock.now)}", "Choose a country that no player leads.") if n else ("You host: friends can come in", "as soon as you have chosen a country.") if self.hosting else ("Choose the country you will lead,", "in this list or on the globe."); ui.text(a, x + pad, y + 74 * k, 18, BRASS if n or self.hosting else DIM); ui.text(b, x + pad, y + 96 * k, 18, DIM)
         hosts = self.hosting and not n; hosts and self.wide(f"Your admin menu: {'on' if self.hostpower else 'off'}", x + pad, y + H - 118 * k, W - pad * 2, lambda: setattr(self, "hostpower", not self.hostpower)); n and ui.text(f"Admin menu of the host: {'on' if n.power else 'off'}", x + pad, y + H - 84 * k, 17, BRASS if n.power else DIM); self.wide("Leave this game" if n else "Do not host" if self.hosting else "Play together", x + pad, y + H - 60 * k, W - pad * 2, self.go_back if n else self.host_off if self.hosting else self.open_lobby); H -= (116 if hosts else 84 if n else 58) * k
         sy = y + 132 * k; ui.box(x + pad, sy, W - pad * 2, 40 * k, (34, 40, 48)); ui.text(self.search or f"Search {len(self.order)} countries", x + pad + 12 * k, sy + 8 * k, 18, INK if self.search else DIM); tw = ui.width(self.search, 18) if self.search else 0
         if self.search: ui.box(x + pad + 13 * k + tw, sy + 9 * k, max(1, 2 * k), 22 * k, BRASS)
@@ -5595,11 +5668,11 @@ class Game(Outside):
         look or self.stage == "play" and self.tab in FULLTABS or (self.far_tip() if out else self.flight or self.tip())
         if self.menu:
             ui.box(0, 0, c.w, c.h, (4, 6, 9), .55); self.hot.append(((0, 0, c.w, c.h), lambda: setattr(self, "menu", False))); play = self.stage == "play"
-            items = [("Watch the world" if play and self.sim.fallen else "Keep playing" if play else "Back", lambda: setattr(self, "menu", False)), (f"Names on the map: {'on' if self.set['names'] else 'off'}", lambda: self.flip("names")), (f"Day and night: {'on' if self.set['night'] else 'off'}", lambda: self.flip("night")), (f"Windows for big news: {'on' if self.set['papers'] else 'off'}", lambda: self.flip("papers")), ("Leave full screen" if self.set["full"] else "Full screen", lambda: setattr(self, "want_full", not self.set["full"]))]
+            items = [("Watch the world" if play and self.sim.fallen else "Keep playing" if play else "Back", lambda: setattr(self, "menu", False)), (f"Names on the map: {'on' if self.set['names'] else 'off'}", lambda: self.flip("names")), (f"Day and night: {'on' if self.set['night'] else 'off'}", lambda: self.flip("night")), (f"Raised mountains: {'on' if self.set['hills'] else 'off'}", lambda: self.flip("hills")), (f"Windows for big news: {'on' if self.set['papers'] else 'off'}", lambda: self.flip("papers")), ("Leave full screen" if self.set["full"] else "Full screen", lambda: setattr(self, "want_full", not self.set["full"]))]
             if play and not self.net: items += [("Let friends join", lambda: (setattr(self, "menu", False), self.sel and setattr(self, "sel", []), self.texts.__setitem__("name", self.set.get("name", "")), setattr(self, "friends", True), self.set.get("name") or setattr(self, "field", "name")))]
             if play and not self.away: items += [(f"Nuclear weapons: {'on' if self.sim.nukes else 'off'}", lambda: (setattr(self.sim, "nukes", not self.sim.nukes), self.net and (self.net.hurry(), self.net.chat(f"Nuclear weapons are switched {'on' if self.sim.nukes else 'off'}"))))]
             items += [("Leave this game", self.leave)] if self.away and play else [("Save and close it for everybody" if self.net else "Save and choose another country", self.leave)] * play; items += [("Save and quit" if play and not self.away else "Quit", self.end)]
-            W, h = 320 * k, 46 * k; x, y = (c.w - W) / 2, (c.h - h * len(items) - 70 * k) / 2; ui.box(x, y, W, h * len(items) + (106 if play and self.sim.fallen else 90) * k, PANEL, .97); ui.text(TITLE, c.w / 2, y + 10 * k, 38, INK, "title", side=.5); y += 74 * k
+            W, h = 320 * k, 46 * k; x, y = (c.w - W) / 2, (c.h - h * len(items) - 70 * k) / 2; ui.box(x, y, W, h * len(items) + (136 if play and self.sim.fallen else 120) * k, PANEL, .97); ui.text(RIGHTS, c.w / 2, y + (h * len(items) + (106 if play and self.sim.fallen else 90) * k) - 2 * k, 15, DIM, side=.5); ui.text(TITLE, c.w / 2, y + 10 * k, 38, INK, "title", side=.5); y += 74 * k
             if play and self.sim.fallen: ui.text(f"{self.w.countries[self.country]['name']} has fallen", c.w / 2, y - 14 * k, 19, RED, True, side=.5); y += 20 * k
             for t, f in items: self.button(t, x + 10 * k, y, W - 20 * k, h, f); y += h
         if self.plate: x, y, w, h = self.plate; self.target.clear(*(v / 255 for v in PANEL), 1., viewport=(x, c.h - y - h, w, h))          # under the letters, so that hints lie on top of it
@@ -5672,7 +5745,7 @@ class Game(Outside):
         return old[2]
     def draw_line(self, line, col, wide, a=1., slot=0):
         c, k = self.cam, self.ui.k
-        if len(line.points): self.ui.again(("line", slot), (c.matrix.tobytes(), c.w, c.h, line, col, wide, a), lambda: self.paint_line(line, col, wide * k, a))
+        if len(line.points): self.ui.again(("line", slot), (c.matrix.tobytes(), c.w, c.h, c.hills is None, line, col, wide, a), lambda: self.paint_line(line, col, wide * k, a))
     def paint_line(self, line, col, wide, a):
         c, k = self.cam, self.ui.k; px = c.h / 2 / math.tan(FOV / 2) / c.height * math.pi / self.w.H; j = max(0, round(math.log2(3 * k / px))); on = line.at(j)[1]; X, Y, f = line.border.screen(c, j); long = on & f[:-1] & f[1:]; f = f & (X > -50) & (X < c.w + 50) & (Y > -50) & (Y < c.h + 50); see = long & f[:-1] & f[1:]; i = np.flatnonzero(long)
         if np.hypot(X[i + 1] - X[i], Y[i + 1] - Y[i]).sum() < 14 * k: j = np.flatnonzero(see)[see.sum() // 2:][:1]; [self.ui.box(X[i] - r * k, Y[i] - r * k, 2 * r * k, 2 * r * k, q, a) for i in j for r, q in ((6, (10, 12, 16)), (4, col))]
@@ -5781,7 +5854,7 @@ class Game(Outside):
         if not len(I): return
         far = np.maximum(np.arccos(np.clip((A * B).sum(1), -1, 1)), .004); I, A, B, far = (np.concatenate([v, v]) for v in (I, A, B, far)); two = np.arange(len(I)) >= len(I) // 2; home = u["aim"][I] == 0; s = (self.airtime * np.where(home, .09, .055 / np.sqrt(far)) + I * .618 + two * .035) % 1.; side = np.cross(A, np.where(home[:, None], (0., 0., 1.), B)); side /= np.maximum(np.linalg.norm(side, axis=1), 1e-6)[:, None]
         def spot(s): a = .5 - .5 * np.cos(2 * np.pi * s); v = A * (1 - a)[:, None] + B * a[:, None] + side * (np.where(home, np.cos(2 * np.pi * s) * .013, np.sin(2 * np.pi * s) * far * .16) + two * .0022 * c.height / .2)[:, None] + np.where(home, np.sin(2 * np.pi * s) * .013, 0)[:, None] * np.cross(A, side); return v / np.linalg.norm(v, axis=1)[:, None]          # out on one side, home on the other; without a battle fighters circle above their airfield
-        X, Y, f1 = c.screen(spot(s)); X2, Y2, f2 = c.screen(spot(s + .004)); d = np.hypot(X2 - X, Y2 - Y); ok = f1 & f2 & (d > 1e-3) & (X > -20) & (X < c.w + 20) & (Y > 0) & (Y < c.h) & (home | (s > .03) & (s < .97))
+        X, Y, f1 = c.screen(spot(s), np.zeros(len(s))); X2, Y2, f2 = c.screen(spot(s + .004), np.zeros(len(s))); d = np.hypot(X2 - X, Y2 - Y); ok = f1 & f2 & (d > 1e-3) & (X > -20) & (X < c.w + 20) & (Y > 0) & (Y < c.h) & (home | (s > .03) & (s < .97))
         if not ok.any(): return
         I, X, Y, dx, dy = I[ok], X[ok], Y[ok], ((X2 - X) / np.maximum(d, 1e-3))[ok], ((Y2 - Y) / np.maximum(d, 1e-3))[ok]; own = u["owner"][I]; big_ = u["kind"][I] == BOMBER; r = np.where(big_, 10., 7.5) * k * float(np.interp(c.height, (.05, .75), (1.25, .7)))
         def draw(on, parts, col, a, grow):                 # all pieces of these planes at once, each turned the way it flies
@@ -5796,7 +5869,7 @@ class Game(Outside):
         m, c, ui, k = self.sim, self.cam, self.ui, self.ui.k
         for t0, t1, a, p, who in m.strikes:
             f = max(0., min(1., (m.t + self.clock.part - t0) / max(t1 - t0, 1))); A, B = m.vec[a], m.vec[p]; w = max(1e-3, math.acos(max(-1., min(1., float(A @ B))))); s = np.linspace(0, f, 48)
-            V = (A[None] * np.sin((1 - s) * w)[:, None] + B[None] * np.sin(s * w)[:, None]) / math.sin(w); X, Y, face = c.screen(V); lift = np.sin(np.pi * s) * w / (2 * math.tan(FOV / 2) * c.height) * c.h * .16; Y = Y - lift
+            V = (A[None] * np.sin((1 - s) * w)[:, None] + B[None] * np.sin(s * w)[:, None]) / math.sin(w); X, Y, face = c.screen(V, (1 - s) * (c.hills.up(A)[0] if c.hills else 0) + s * (c.hills.up(B)[0] if c.hills else 0)); lift = np.sin(np.pi * s) * w / (2 * math.tan(FOV / 2) * c.height) * c.h * .16; Y = Y - lift
             for j in range(47):
                 if face[j] and face[j + 1]: ui.line(X[j], Y[j], X[j + 1], Y[j + 1], (1.6 + 4. * (j / 47) ** 2) * k, (255, 226, 190), .3 + .7 * (j / 47) ** 2)
             if face[-1]: [ui.shape([(np.array([X[-1] + x * r * k]), np.array([Y[-1] + y * r * k])) for x, y in ((0, -1), (1, 0), (0, 1), (-1, 0))], col, a_) for r, col, a_ in ((13, (255, 110, 50), .35), (8, (255, 170, 90), .6), (4.5, (255, 252, 240), 1.))]
@@ -6335,20 +6408,20 @@ class Game(Outside):
         for s in np.flatnonzero(m.S[:, 7] >= .5).tolist():
             p = m.pad_spot(s)[1]; Z, E, N = self.ground(p)
             if Z @ self.cam.eye < 1.002: continue
-            w = big * float(px(Z[None])[0]); up, back, at = *self.leaning(), Z * (1 + .75 * w); flat = (0, 0, 0, -1.); sky.put("pad", pad_model, at, c.r, back, up, w, flat)
+            w = big * float(px(Z[None])[0]); up, back, at = *self.leaning(), Z * (c.over(Z) + .75 * w); flat = (0, 0, 0, -1.); sky.put("pad", pad_model, at, c.r, back, up, w, flat)
             q = next((q for q in m.flights if q[5] == s), None); q and p not in busy and sky.put(("rocket", int(q[7])), lambda q=q: rocket_model(int(q[7])), at + up * (.03 * w), c.r, back, up, w, flat)
     def fly_rockets(self, sky, px):                        # from the pad into orbit in a quarter of a minute, with flame and smoke
         rng = np.random.default_rng(3); J = rng.normal(size=(260, 3)); big = float(np.interp(self.cam.height, (.05, .2, 1., 3.), (34, 27, 14, 12)))
         for p, kind, ok, heavy, c, t, high in self.liftoffs:
-            Z, E, N = self.ground(p); hunt = kind == 20; T = 10. if hunt else 17.; E = E if self.sim.vec[p][2] < .93 else N; stop = T if ok or hunt else 7.4
-            def way(t): u = np.clip(np.asarray(t, float) / T, 0, 1.3); a = 1 + (.17 if hunt else .105) * u ** (1.7 if hunt else 2.3); b = (.1 if hunt else .42) * u ** 3.1; n = .33 * high * (1 - np.exp(-2.4 * u ** 1.25)); v = Z * np.cos(b)[..., None] + E * np.sin(b)[..., None] + N * n[..., None]; return v / np.linalg.norm(v, axis=-1)[..., None] * (a + .75 * w0 * (1 - u / 1.3))[..., None]
+            Z, E, N = self.ground(p); high_ = self.cam.over(Z); hunt = kind == 20; T = 10. if hunt else 17.; E = E if self.sim.vec[p][2] < .93 else N; stop = T if ok or hunt else 7.4
+            def way(t): u = np.clip(np.asarray(t, float) / T, 0, 1.3); a = high_ + (.17 if hunt else .105) * u ** (1.7 if hunt else 2.3); b = (.1 if hunt else .42) * u ** 3.1; n = .33 * high * (1 - np.exp(-2.4 * u ** 1.25)); v = Z * np.cos(b)[..., None] + E * np.sin(b)[..., None] + N * n[..., None]; return v / np.linalg.norm(v, axis=-1)[..., None] * (a + .75 * w0 * (1 - u / 1.3))[..., None]
             w0 = big * float(px(Z[None])[0]); now = min(t, stop); P = way(now); d = way(now + .05) - way(max(0., now - .05)); d = d / np.linalg.norm(d); d = d + self.leaning()[0] * max(0., .25 - now) * 4; d /= np.linalg.norm(d); w = big * float(px(P[None])[0]); side = np.cross(d, N); side /= np.linalg.norm(side); flying = t < stop
             if flying: sky.put(("rocket", 2 if hunt else int(heavy)), lambda: rocket_model(2 if hunt else int(heavy)), P, side, np.cross(d, side), d, w * (.6 if hunt else 1.), (0, 0, 0, -1.))
             s = np.arange(0, now, .05 if hunt else .085); n = len(s)          # smoke stays where the rocket has been, grows and fades away
             if n:
-                age = t - s; j = J[np.arange(n) % 260]; g = np.clip(age / 9., 0, 1); thin = np.interp(s / T, (0, .35, .8), (1., .55, .12)); size = (.13 + .75 * g ** .6) * w * (.55 if hunt else 1.25 if heavy else .9) * (1.3 - .3 * thin); a = np.clip(1 - g, 0, 1) ** 1.4 * thin * .55; hot = np.clip(1 - age * 2.4, 0, 1)[:, None]; col = np.column_stack([np.array([.80, .80, .82]) * (1 - hot) + np.array([1.2, .72, .3]) * hot, a]); keep = a > .01; Q = way(s) + j * (size * .35)[:, None]; r = np.linalg.norm(Q, axis=1)[:, None]; Q = Q / r * np.maximum(r, 1.0004 + size[:, None] * .3); sky.puff(Q[keep], size[keep], col[keep], 1., (np.arange(n) * 1.7)[keep])
+                age = t - s; j = J[np.arange(n) % 260]; g = np.clip(age / 9., 0, 1); thin = np.interp(s / T, (0, .35, .8), (1., .55, .12)); size = (.13 + .75 * g ** .6) * w * (.55 if hunt else 1.25 if heavy else .9) * (1.3 - .3 * thin); a = np.clip(1 - g, 0, 1) ** 1.4 * thin * .55; hot = np.clip(1 - age * 2.4, 0, 1)[:, None]; col = np.column_stack([np.array([.80, .80, .82]) * (1 - hot) + np.array([1.2, .72, .3]) * hot, a]); keep = a > .01; Q = way(s) + j * (size * .35)[:, None]; r = np.linalg.norm(Q, axis=1)[:, None]; Q = Q / r * np.maximum(r, high_ + .0004 + size[:, None] * .3); sky.puff(Q[keep], size[keep], col[keep], 1., (np.arange(n) * 1.7)[keep])
             if t < 12 and not hunt:                        # the cloud around the pad
-                n = 44; q = np.arange(n) / n; age = t - q * 3.; on = age > 0; g = np.clip(age / 9, 0, 1); a = q * 40.; out = (.5 + 2.3 * g ** .5) * w0 * (.6 + .4 * np.sin(a * 7.)); size = (.35 + .8 * g ** .7) * w0; Q = Z + (E * np.cos(a)[:, None] + N * np.sin(a)[:, None]) * out[:, None]; Q = Q / np.linalg.norm(Q, axis=1)[:, None] * (1.0004 + .32 * size)[:, None]; al = (1 - g) ** 1.5 * .5; hot = np.clip(1 - t / 2.5, 0, 1); col = np.column_stack([np.repeat([[.80 + .3 * hot, .80 - .05 * hot, .82 - .35 * hot]], n, 0), al]); sky.puff(Q[on], size[on], col[on], 1., a[on])
+                n = 44; q = np.arange(n) / n; age = t - q * 3.; on = age > 0; g = np.clip(age / 9, 0, 1); a = q * 40.; out = (.5 + 2.3 * g ** .5) * w0 * (.6 + .4 * np.sin(a * 7.)); size = (.35 + .8 * g ** .7) * w0; Q = Z + (E * np.cos(a)[:, None] + N * np.sin(a)[:, None]) * out[:, None]; Q = Q / np.linalg.norm(Q, axis=1)[:, None] * (high_ + .0004 + .32 * size)[:, None]; al = (1 - g) ** 1.5 * .5; hot = np.clip(1 - t / 2.5, 0, 1); col = np.column_stack([np.repeat([[.80 + .3 * hot, .80 - .05 * hot, .82 - .35 * hot]], n, 0), al]); sky.puff(Q[on], size[on], col[on], 1., a[on])
             if flying:                                     # the flame flickers behind the engines
                 f = 1 + .18 * math.sin(self.time * 47) + .12 * math.sin(self.time * 83); n = 9; q = np.arange(n) / (n - 1); L = (1.05 if heavy else .8) * f * (.5 if hunt else 1.); r = (.24 if heavy else .17) * (1 - q) ** .7 + .03
                 for x in ((-.31, 0., .31) if heavy and not hunt else (0.,)): sky.puff(P - d * (q[:, None] * L * w) + side * (x * w), r * w * (.6 if hunt else 1.), np.column_stack([1.3 - .1 * q, 1.0 - .55 * q, .75 - .65 * q, 1. - .75 * q]), 0.)
@@ -6513,13 +6586,13 @@ class Game(Outside):
         self.do(name, *a, then=then)
     def attack(self, c): self.askwar = 0; self.do("attack", c, then=lambda r: self.after())
     def offer(self, c): self.deal("", "offer", c)
-    def flip(self, k): self.set[k] = not self.set[k]; save_settings(self.set)
+    def flip(self, k): self.set[k] = not self.set[k]; save_settings(self.set); k == "hills" and (setattr(self.homecam if self.here >= 0 else self.cam, "hills", self.w.hills if self.set[k] else None), setattr(self.p, "raised", self.set[k]), self.ui.clear())
 
 def paste():
     try: return pygame.scrap.get_text() or ""
     except Exception: return ""
 def load_settings():
-    try: d = json.load(open(SETTINGS, encoding="utf8")); return {**{k: bool(d[k]) for k in ("names", "night", "full") if k in d}, **{k: str(d[k])[:16] for k in ("name", "address") if k in d}}
+    try: d = json.load(open(SETTINGS, encoding="utf8")); return {**{k: bool(d[k]) for k in ("names", "night", "full", "papers", "hills") if k in d}, **{k: str(d[k])[:16] for k in ("name", "address") if k in d}}
     except Exception: return {}
 def save_settings(s):
     try: json.dump(s, open(SETTINGS, "w", encoding="utf8"))
@@ -6601,6 +6674,11 @@ def selftest(part=None):                                  # part: "map", "war", 
     g.cam.lat, g.cam.lon, g.cam.height = 47.5, 19., .2; g.goal = .2; g.cam.update(); x, y, f = g.cam.screen(unit(np.array([47.5]), np.array([19.05]))); p = g.cam.hit(float(x[0]), float(y[0])); check(f[0] and w.countries[w.owner[w.at(p)]]["name"] == "Hungary", "clicking Budapest on the screen finds Hungary")
     g.look(47, 19, .6); g.hot = []; g.zoom(2, 1100, 500); g.step(.02); g.motion(1100, 500); g.press(1100, 500); [(g.motion(1100 - 30 * i, 500), g.step(.016)) for i in range(1, 11)]; lon = g.cam.lon; g.release(800, 500); g.spin[:] = 0; [g.step(.016) for _ in range(60)]; check(lon > 21 and abs(wrap(g.cam.lon - lon)) < .01, f"the globe stays where you drag it, also right after zooming ({lon:.1f}, {g.cam.lon:.1f})"); g.look(47, 19, .6)
     a = g.cam.hit(700, 500); g.cam.hold(a, 1000, 620); b = g.cam.hit(1000, 620); check(np.linalg.norm(a - b) < 1e-4, "dragging keeps the same spot under the cursor")
+    hills = g.cam.hills; check(hills is not None and hills.up(unit(27.99, 86.93))[0] * Hills.FULL > 6000 and hills.up(unit(40, -40))[0] == 0 and hills.up(unit(47.2, 20.5))[0] * Hills.FULL < 200, "the Himalaya are high, the sea and the Hungarian plain are flat"); worst = 0.; seen_ = 0
+    for la, lo, h in ((46, 9, .04), (28, 86, .2), (-32, -70, .3), (39, -106, .1), (43, 44, .06), (47, 14, .9), (30, 85, 2.)):          # what lies under the mouse is what you see there, also on a mountain
+        g.look(la, lo, h); q = np.random.default_rng(1).uniform(*(((200, 120), (1700, 1000)) if h < .5 else ((680, 260), (1240, 800))), (40, 2))
+        for a_, b_ in q.tolist(): v = g.cam.hit(a_, b_); X, Y, f = g.cam.screen(v[None]); worst = max(worst, math.hypot(X[0] - a_, Y[0] - b_)); seen_ += bool(f[0])
+    check(worst < .75 and seen_ == 280, f"the mouse meets the raised ground where it is drawn (at most {worst:.2f} pixels away)"); g.look(28, 86, .2); a = g.cam.hit(900, 400); g.cam.hold(a, 1100, 600); b = g.cam.hit(1100, 600); check(np.linalg.norm(a - b) < 3e-4, "a mountain can be dragged as well"); g.look(28, 86, .2); a = g.cam.hit(900, 300); old_ = save_settings; globals()["save_settings"] = lambda s: None; g.flip("hills"); b = g.cam.hit(900, 300); g.frame(); smooth = g.cam.hills is None and not g.p.raised; g.flip("hills"); globals()["save_settings"] = old_; check(smooth and np.linalg.norm(a - b) > 1e-3 and g.cam.hills is hills, "the mountains can be switched off and on"); g.look(47, 19, .6)
     flags = [c["tag"] for i, c in enumerate(w.countries) if i and c["tag"] not in g.ui.flagat]; check(not flags, f"every country has a flag {flags}"); check(all(n in byname for n in POWERS) and all(n in byname for n in ALIASES), "the great powers and other names match the country list")
     check(byname["Hungary"] == g.found()[0] if g.typed("hung") is None else False, "searching hung finds Hungary first"); g.search = ""; g.typed("usa"); check(g.found()[:1] == [byname["United States"]], "searching usa finds the United States"); g.search = ""; g.typed("1+é"); check(g.search == "é", "digits stay out of the search"); g.search = ""
     near = [w.countries[i]["name"] for i in w.neighbours(byname["Hungary"])]; check(near == ["Austria", "Croatia", "Romania", "Serbia", "Slovakia", "Slovenia", "Ukraine"], f"Hungary's neighbours: {', '.join(near)}")
@@ -7055,8 +7133,10 @@ def pacttest(g, check, ids, ctx):                         # alliances with a nam
         g.frame(); r = [r for r, f in g.hot if f and hasattr(f, "__code__") and match(f)]; r and g.press(r[-1][0] + r[-1][2] / 2, r[-1][1] + r[-1][3] / 2); g.release(5, 500); g.after(); g.frame(); return bool(r)
     says = lambda t: lambda f: t in f.__code__.co_consts
     m = fresh(au); check([b["name"] for b in m.blocs] == ["NATO", "CSTO", "Gulf Alliance", "Sahel Alliance"] and len(m.bloc(hu)["who"]) == 32 and m.bloc(au) is None, "NATO has 32 members on the first day, and Austria is in no alliance")
+    like(m, au, us, 40); m.papers = []; m.asks.clear(); m.ask(au, "invite", True, who=us, name="NATO"); check(press(g, "Refuse") and not m.asks and m.bloc(au) is None and m.rel[au, us] == 34, "a click refuses an invitation, and they like you less"); check(obey(m, "answer", ["invite", us, False]) is None, "a question that is gone does no harm")
     g.open("World"); g.pick = 0; check(tap(says("bloc")) and g.field == "bloc" and g.texts["bloc"] == "Vienna Pact", "Start an alliance opens a field with a name in it"); [g.rub() for _ in range(11)]; g.writes("Alps\u0007 Union"); g.written(); b = m.bloc(au); check(b and b["name"] == "Alps Union" and b["lead"] == au and g.field is None, "it can be renamed and founded with Enter")
     sw = ids["Switzerland"]; like(m, au, sw, 30); why = m.why_not_member(sw, b); check(why and "48" in why and m.invite(sw) == why, f"who does not trust you enough says no: {why}"); like(m, au, sw, 60); g.pick = int(m.seat[sw]); g.frame(); check(tap(says("invite")) and sw in b["who"] and m.pact[au, sw], "a friend joins when you invite it")
+    like(m, au, se, 40); g.close_tab(); m.papers = []; m.asks.clear(); m.ask(au, "enter", True, who=se); check(press(g, "Refuse") and not m.asks and se not in b["who"] and m.rel[au, se] == 34, "a click refuses who wants to come in")
     like(m, au, se, 60); like(m, sw, se, -60); check("never agree" in (m.invite(se) or ""), "a member who hates the new country says no"); like(m, sw, se, 30); m.invite(se); check(m.pact[sw, se] and len(b["who"]) == 3 and set(m.joiners(ru, se)) >= {au, sw}, "every member helps every other member")
     check("already in" in m.invite(hu), "a member of NATO cannot join a second alliance"); m.quit_bloc(); check(m.bloc(au) is None and not m.pact[au, sw] and m.bloc(sw)["lead"] in (sw, se) and m.pact[sw, se], "you can leave, and the others go on without you")
     [like(m, au, c, 20) for c in m.bloc(us)["who"]]; like(m, au, us, 40); check("48" in m.ask_in(hu), "NATO does not take everybody"); like(m, au, us, 55); check(m.ask_in(hu) is None and au in m.bloc(us)["who"] and m.pact[au].sum() >= 32 and len(m.joiners(ru, au)) > 25, "with good relations Austria may join NATO"); g.pick = 0; g.frame(); m.found("Second"); check(m.bloc(au)["name"] == "NATO", "nobody leads a second alliance")
@@ -7262,6 +7342,8 @@ def spacetest(g, check, ids, ctx):                         # rockets, satellites
             while m.flights: m.pad_day()
     up(CORE); h = m.house_of(de); check(h and h["lead"] == de and sum(h["parts"]) == 1 and any(q["what"] == "homeup" for q in m.papers), f"the {h['name']} begins with a core"); up(LAB); check(m.works(h) == 0 and abs(m.mods["study"][de] - f) < 1e-6, "a laboratory without power and people does nothing"); up(WING, HOME, LAB); check((m.works(h), m.crew_of(h)) == (2, 3) and abs(m.mods["study"][de] - f - .08) < 1e-6, "with both, research is 8% faster"); up(WING, HOME); check("second core" in (m.why_not_start(de, LAB + 10, True) or ""), "six ports are full"); up(CORE, LAB); check(h["parts"] == [2, 2, 3, 2], "a second core has room for more")
     m.rel[de, pl] = m.rel[pl, de] = 10; [q["who"].remove(pl) for q in m.homes if pl in q["who"]]; check("relations" in (g.do("invite_up", pl) or ""), "strangers do not come on board"); m.rel[de, pl] = m.rel[pl, de] = 60; a = m.keep_price(h); g.do("invite_up", pl); check(pl in h["who"] and m.keep_price(h) == a / 2 and m.mods["study"][pl] > .1, "a friend shares the costs and the results"); m.declare(de, pl); m.home_day(); check(h["who"] == [de], "a war ends that")
+    m.wars.clear(); m.friendly(); m.papers = []; m.asks.clear(); [q["who"].remove(hu) for q in m.homes if hu in q["who"]]; g.close_tab(); m.ask(de, "orbitin", True, who=hu); check(press(g, "Refuse") and not m.asks and hu not in h["who"], "a click refuses who wants to come on board")
+    all_, m.homes = m.homes, m.homes[:1]; m.ask(de, "orbit", True, who=us); check(press(g, "Refuse") and not m.asks and m.house_of(de) is None, "and an invitation to the station of others"); m.homes = all_
     m.wars.clear(); m.friendly(); m.papers = []; m.asks.clear(); m.ask(de, "orbitin", True, who=hu); m.rel[de, hu] = m.rel[hu, de] = 70; [q["who"].remove(hu) for q in m.homes if hu in q["who"]]; g.close_tab(); g.frame(); check(press(g, "Let them in") and hu in h["who"], f"a click answers who wants to come on board ({m.why_not_board(h, hu)}, {[q['kind'] for q in m.asks]}, {g.answer})"); g.open("Space"); g.orbitpage = 1; g.homepick = 0; check(press(g, "Give it another name") and g.field == "home", "you can give it another name"); g.texts["home"] = "Lorelei"; g.written(); check(h["name"] == "Lorelei", "and it has it")
     i = m.homes[0]; check(i["end"] and i["lead"] == us, "the International Space Station is old"); keep = m.t; m.t = i["end"] + 1; n = len(m.homes); m.home_day(); check(len(m.homes) == n - 1 and any(q["what"] == "homefall" for q in m.papers), f"it comes down in {(START + timedelta(hours=i['end'])).year}"); m.t = keep
     # ---- saves

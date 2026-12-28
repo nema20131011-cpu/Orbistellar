@@ -1,0 +1,25 @@
+Orbistellar
+Copyright (c) 2026 Nema (GitHub: nema20131011-cpu). All rights reserved.
+
+You may
+- download this game and play it for free, alone and with friends,
+- give other people an unchanged copy of the whole game for free, with this file in it,
+- change files in your own copy, for yourself,
+- make and publish videos, streams and pictures of the game.
+
+Without written permission from Nema you may not
+- sell the game or anything made from its files,
+- publish the game, or a changed version of it, on other websites, in stores or on other platforms,
+- use its code, pictures, maps or texts in another game or in a remake, for example on Roblox,
+- remove this notice, or say that you made the game.
+
+Nema can take legal steps against copies that break these rules, for example ask a website to remove them.
+
+Some parts were made by others (map data, satellite pictures, flags, fonts and statistics). They are listed in
+CREDITS.md. They keep their own licences, and the rules above do not limit what those licences allow.
+
+The code can be seen on GitHub. Apart from what the terms of GitHub allow there, seeing it gives no right to use it.
+
+The game comes as it is, without any warranty.
+
+To ask for permission: https://github.com/nema20131011-cpu/Orbistellar/issues
