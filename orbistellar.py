@@ -15,7 +15,7 @@ except ImportError as err:
     print("Install what it needs with:  py -3 -m pip install pygame-ce numpy moderngl")
     sys.exit(1)
 
-VERSION = "0.10.0"
+VERSION = "0.10.1"
 TITLE = "Orbistellar"
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "data")
 SETTINGS = os.path.join(HERE, "orbistellar_settings.json"); SAVES = os.path.join(HERE, "saves")
@@ -1060,7 +1060,7 @@ class Space:
         for a, t in WATCHES.items(): self.gaze[self.id[a]] = [self.id[q] for q in t.split(",")][:self.sats[self.id[a], EYE]]
         w = self.w; v = unit(np.array([q[2] for q in PADS]), np.array([q[3] for q in PADS]))
         for q, p in zip(PADS, v):                          # the real launch sites of 2026
-            L = np.flatnonzero((w.owner == self.id[q[0]]) & (w.kind == 1)); p = int(L[np.argmax(self.vec[L] @ p)]); s = int(w.state[p]); self.S[s, 7] = 1; self.padat[s] = (q[1], p)
+            L = np.flatnonzero((w.start[0] == self.id[q[0]]) & (w.kind == 1)); p = int(L[np.argmax(self.vec[L] @ p)]); s = int(w.state[p]); self.S[s, 7] = 1; self.padat[s] = (q[1], p)
         for q in HOMES:
             end = int((datetime.fromisoformat(q["end"]) - START).total_seconds() // 3600) if q["end"] else 0
             if not end or self.t < end: self.homenr += 1; self.homes.append(dict(id=self.homenr, name=q["name"], lead=self.id[q["lead"]], who=[self.id[a] for a in q["who"].split(",")], parts=list(q["parts"]), since=q["since"], end=end))
@@ -6491,6 +6491,13 @@ def spacetest(g, check, ids, ctx):                         # rockets, satellites
         d2 = json.loads(json.dumps(d)); d2["space"].update(bad); b = Sim(w)
         try: b.unpack(d2); check(False, f"a broken save is refused {bad}")
         except (KeyError, ValueError, TypeError, IndexError): pass
+    one = w.owner.copy(), w.holder.copy()                 # every country with a launch site has lost all its land
+    for q in PADS: x = w.owner == m.id[q[0]]; w.owner[x] = w.holder[x] = hu
+    w.version += 1; ok = True
+    try: b = Sim(w); b.me = de; b.unpack(d)
+    except (KeyError, ValueError, TypeError, IndexError): ok = False
+    check(ok and len(b.units(de)) == len(m.units(de)) and all(b.padat[s] == m.padat[s] for s in (int(w.state[int(np.flatnonzero((w.start[0] == m.id[q[0]]) & (w.kind == 1))[0])]) for q in PADS) if s in m.padat), "a save opens when a country with a launch site is gone, and the site is still there")
+    w.owner[:], w.holder[:] = one; w.version += 1
     # ---- on the screen
     drawn = []; old = g.p.heaven.put; g.p.heaven.put = lambda name, *a, **b: (drawn.append(name if isinstance(name, str) else name[0]), old(name, *a, **b))[1]; g.close_tab(); m.papers = []; m.asks.clear(); g.look(50, 10, 2.2); g.frame(); check("sat" in drawn and "home" in drawn, "satellites and stations can be seen from far away"); drawn.clear(); g.look(50, 10, .8); g.frame(); check("sat" not in drawn, "and not from near, so that the map stays free"); g.open("Space"); g.frame(); check("sat" in drawn, "except with the Space panel")
     g.close_tab(); g.look(52, 12, .15); drawn.clear(); g.frame(); check("pad" in drawn, "the launch site stands on the map"); m.t += 1; g.step(.01); q = len(m.flights); m.flights[0][3] = 1; m.pad_day(); g.step(.01); drawn.clear(); g.frame(); check(q == 1 and g.liftoffs and "rocket" in drawn, "a rocket takes off")

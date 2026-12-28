@@ -1,4 +1,4 @@
-{"version": "0.10.0", "packages": {"pygame": "pygame-ce", "numpy": "numpy", "moderngl": "moderngl"},
+{"version": "0.10.1", "packages": {"pygame": "pygame-ce", "numpy": "numpy", "moderngl": "moderngl"},
 "files": {
 "CREDITS.md": [1424, "bcce33c72f233162e442807d8a3647868c6fe94a4b81c803c0c02a481fe67022"],
 "data/earth.json": [359046, "07b08e6015762fa4b4a8cd855cd42141466b93bd5239045a51ca1b96cb6d5326"],
@@ -23,6 +23,6 @@
 "data/news.json": [311, "a26124f04f23f959d7b57319958665dfab7accccb5ceeb12a7a357bd610e7f70"],
 "data/table.jpg": [89352, "6577085487ac32f90bf98f4257d95078a9889415854d0f3af6d307038d10acc6"],
 "launcher.py": [12645, "811480964b4c89268ec141b816f62a5f2d28ef3ff59cc18c901aefb858b0fd5f"],
-"orbistellar.py": [864839, "ae0d2cc59c4e557f48302fbe334f24550ff17dad271ac78f27a18182b5ce89cc"],
+"orbistellar.py": [865524, "db008b7a136758b4474ab1f98f7d810ce20c6fbbaf9e19f6d77c9f91389afc33"],
 "update_config.json": [407, "25b34d46e6d82b71265a0bba951e563e1719df3a7304d1ff7158abb4680e7082"]
 }}
