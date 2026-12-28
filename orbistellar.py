@@ -15,7 +15,7 @@ except ImportError as err:
     print("Install what it needs with:  py -3 -m pip install pygame-ce numpy moderngl")
     sys.exit(1)
 
-VERSION = "0.10.1"
+VERSION = "1.0.0"
 TITLE = "Orbistellar"
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "data")
 SETTINGS = os.path.join(HERE, "orbistellar_settings.json"); SAVES = os.path.join(HERE, "saves")
@@ -28,6 +28,8 @@ MODES = ("Countries", "States", "Terrain", "Relations", "Governments", "AI")
 START = datetime(2026, 1, 1, 12); LAST = int((datetime(9999, 12, 31) - START).total_seconds() // 3600)
 SPEEDS = (1, 4, 12, 36, 120)                       # game hours that pass in one real second
 MONTHS = "January February March April May June July August September October November December".split()
+ARTICLED = {"United States", "United Kingdom", "United Arab Emirates", "Netherlands", "Philippines", "Bahamas", "Gambia", "Maldives", "Comoros", "Seychelles", "Marshall Islands", "Solomon Islands", "Central African Republic", "Dominican Republic", "DR Congo", "Republic of the Congo"}
+def with_the(n): return "the " + n if n in ARTICLED else n          # "the capital of the United States"
 POWERS = ("United States", "China", "Russia", "India", "Germany", "France", "United Kingdom", "Japan")
 ALIASES = {"United States": "usa us america", "United Kingdom": "uk great britain england", "Netherlands": "holland", "Myanmar": "burma", "Czechia": "czech republic", "Turkey": "turkiye", "Eswatini": "swaziland", "Ivory Coast": "cote d'ivoire",
            "DR Congo": "democratic republic of the congo zaire kinshasa", "Republic of the Congo": "brazzaville", "North Korea": "dprk", "South Korea": "republic of korea", "United Arab Emirates": "uae emirates", "Vatican City": "holy see", "Timor-Leste": "east timor", "Cape Verde": "cabo verde"}
@@ -114,7 +116,7 @@ class World:
         self.holder = z["holder"].astype(np.int32)                            # who holds each province now; change it with give()
         self.land, self.sea, self.lakes = J["land"], J["sea"], J["lakes"]; self.n = len(self.state)
         self.terrains, self.seas, self.sea_of, self.countries, self.states, self.cities, self.town = (J[k] for k in ("terrain", "seas", "sea_of", "countries", "states", "cities", "town"))
-        self.state_owner = np.array([s[1] for s in self.states]); self.owner = self.state_owner[self.state]; self.owner[self.land + 1:] = 0
+        self.gifts = J.get("gifts"); self.state_owner = np.array([s[1] for s in self.states]); self.owner = self.state_owner[self.state]; self.owner[self.land + 1:] = 0
         self.kind = np.zeros(self.n, np.int32); self.kind[1:self.land + 1] = 1; self.kind[self.land + self.sea + 1:] = 2   # 0 sea, 1 land, 2 lake
         self.start = self.owner.copy(), self.holder.copy(); self.sign = zlib.crc32(z["ids"].tobytes()); self.version = 0; self.dirty = None; self.outlines = {}; self.scar = np.zeros(self.n, np.uint8)
         at = np.cumsum(np.append(0, z["runs"].astype(np.int64)))[:-1]; y, x = at // self.W, at % self.W; i = z["ids"]; self.box = np.zeros((self.n, 4), np.int32); self.box[:, :2] = 1 << 20; np.minimum.at(self.box[:, 0], i, x); np.minimum.at(self.box[:, 1], i, y); np.maximum.at(self.box[:, 2], i, x + z["runs"] - 1); np.maximum.at(self.box[:, 3], i, y)       # where on the map each province lies
@@ -499,7 +501,7 @@ def unsqueeze(t, n):
 # ---------------------------------------------------------------- focus trees, written down in data/focuses.txt
 LASTING = dict(work=("Factories work {} better", "Factories work {} worse"), tax=("{} more taxes", "{} less taxes"), serv=("Public services cost {} more", "Public services cost {} less"), plants=("Arms plants make {} more", "Arms plants make {} less"), build=("Building takes {} longer", "Building is {} faster"), train=("Training takes {} longer", "Training is {} faster"),
                atk=("Brigades attack {} better", "Brigades attack {} worse"), men=("{} more people can serve", "{} fewer people can serve"), fire=("Artillery and drones hit {} harder", "Artillery and drones hit {} less"), wage=("Soldiers cost {} more", "Soldiers cost {} less"), room=("{} more room for factories", "{} less room for factories"), learn=("Data centers learn {} faster", "Data centers learn {} slower"), drone=("Drones hit {} harder", "Drones hit {} less"), sea=("Ships fight {} better", "Ships fight {} worse"), air=("Planes fight {} better", "Planes fight {} worse"), like=("Support +{} for good", "Support −{} for good"), study=("Research is {} faster", "Research is {} slower"), save=("Factories need {} more oil and metal", "Factories need {} less oil and metal"), watt=("Power plants make {} more", "Power plants make {} less"), chip=("Chip plants make {} more", "Chip plants make {} less"),
-               ride=("Rockets cost {} more", "Rockets cost {} less"), jam=("Enemy drones hit you {} less", "Enemy drones hit you {} more"), flak=("Air defence works {} better", "Air defence works {} worse")); LASTING["def"] = ("Brigades defend {} better", "Brigades defend {} worse")
+               ride=("Rockets cost {} more", "Rockets cost {} less"), bond=("Your bases on other worlds are {} more loyal", "Your bases on other worlds are {} less loyal"), jam=("Enemy drones hit you {} less", "Enemy drones hit you {} more"), flak=("Air defence works {} better", "Air defence works {} worse")); LASTING["def"] = ("Brigades defend {} better", "Brigades defend {} worse")
 WORSE = ("serv", "build", "train", "wage", "save", "ride")                 # here less is better
 GROWS = ("fac", "pow", "oil", "metal", "chips", "data"); ONCE = GROWS + ("arms", "troops0", "troops1", "troops2", "troops3", "troops4", "ships", "planes", "shield", "mood", "calm", "fear", "aid", "pad", "leap"); WITH = ("rel", "give"); ONLY = ("forts", "ally", "guard", "press", "peace", "talks", "gov", "know")
 SPEND = (("Less", -.08, -10), ("Normal", 0., 0), ("More", .12, 8))                     # public services: share of the taxes, and what the people think of it
@@ -563,11 +565,11 @@ class Seat:
         self.c, self.who = c, who; self.asks, self.missions, self.talk, self.sent, self.news = [], [], None, {}, []; self.papers, self.papernr = [], 0; self.armies, self.placed, self.shared, self.stamp, self.owns = [], {}, {}, 0, (None, None)
         self.upnext, self.forced, self.waits, self.wary, self.warned, self.fallen = None, "", False, None, set(), 0; self.count = 0
     def hear(self, t, text, prov, good): self.count += 1; self.news.append((t, text, int(prov), good.get(self.c) if isinstance(good, dict) else good)); del self.news[:-60]
-# ---- research. Discoveries stand in rows (one field each, space has two) and columns (easy ones first)
-FIELDS = ("Factories", "Army", "Sea and sky", "People", "Space")
+# ---- research. Discoveries stand in rows (one field each, space has two of them) and columns (easy ones first)
+FIELDS = ("Factories", "Army", "Sea and sky", "People", "Space", "Other worlds")
 RISE = ((300, 4), (380, 5), (470, 7), (570, 9), (680, 11), (800, 13), (950, 16))          # days of work and days of taxes, by column
 # short name, row, column, Name, picture, what it needs, what it changes for good, words
-TECHS = tuple(dict(id=a, row=r, col=c, name=n, pic=p, needs=tuple(q.split()), does=d, text=t, field=min(r, 4), days=RISE[c][0], price=RISE[c][1]) for a, r, c, n, p, q, d, t in (
+TECHS = tuple(dict(id=a, row=r, col=c, name=n, pic=p, needs=tuple(q.split()), does=d, text=t, field=(0, 1, 2, 3, 4, 4, 5)[r], days=RISE[c][0], price=RISE[c][1]) for a, r, c, n, p, q, d, t in (
     ("machines", 0, 0, "Better machines", "gears", "", dict(work=.03), "Machine tools that measure themselves and hardly ever stop."),
     ("recycling", 0, 1, "Recycling", "recycle", "machines", dict(save=-.10), "Old cars and phones become new steel and new chips."),
     ("storage", 0, 2, "Power storage", "battery", "recycling", dict(watt=.08), "Batteries as large as a street keep the power of windy nights."),
@@ -604,11 +606,19 @@ TECHS = tuple(dict(id=a, row=r, col=c, name=n, pic=p, needs=tuple(q.split()), do
     ("inet", 5, 2, "Internet from space", "netsat", "navi", {}, "Every one of these satellites earns money, every day."),
     ("reuse", 5, 3, "Rockets that land again", "landing", "heavy", {}, "Launches cost half as much, and the next one is ready twice as soon."),
     ("hunter", 5, 4, "Satellite hunters", "hunter", "heavy", {}, "Missiles that shoot down the satellites of an enemy. The debris stays up there for years."),
-    ("tough", 5, 5, "Tougher satellites", "toughsat", "reuse", {}, "They last much longer, and a solar storm does them little harm.")))
+    ("tough", 5, 5, "Tougher satellites", "toughsat", "reuse", {}, "They last much longer, and a solar storm does them little harm."),
+    ("landers", 6, 0, "Robots on other worlds", "rover", "rockets", {}, "They land softly, drive around for years and look at every stone."),
+    ("moonbase", 6, 1, "Houses on the Moon", "moonhouse", "landers crew", dict(like=1), "Thick walls against the cold, the dust and the rays of the Sun."),
+    ("icewater", 6, 2, "Water out of ice", "icedrill", "moonbase", {}, "In craters that never see the Sun there is ice. Ice is water, and water is air."),
+    ("gardens", 6, 3, "Gardens under glass", "glasshouse", "icewater", {}, "The first tomatoes that have never seen the Earth."),
+    ("marsway", 6, 4, "The way to Mars", "marsship", "gardens", dict(like=1), "Seven months in a ship as large as a flat. Somebody has to go first."),
+    ("dust", 6, 5, "Cities out of dust", "dustcity", "marsway", {}, "Machines melt the dust into walls. Nothing heavy has to come from the Earth any more."),
+    ("fastship", 6, 6, "Engines of fusion", "fastship", "dust fusion", {}, "A small sun pushes the ship. Mars is ten weeks away, at any time of the year.")))
 TECH = {q["id"]: j for j, q in enumerate(TECHS)}; NT = len(TECHS)
 OPENS = dict(rockets=("Launch sites, in the Build panel", "Small rockets for one satellite"), eyes=("Eye satellites: each shows you the whole army of one country", "Brigades fight 5% better against an army you watch"), heavy=("Heavy rockets, for three satellites or a part of a station",), crew=("Your own astronauts",), station=("Your own space station, in the Space panel",), loop=("A station that you lead costs half as much",),
-             navi=("Navigation satellites", "With four of them: long-range fire +8%, planes +6%, ships +4%"), inet=("Internet satellites, which earn money every day",), reuse=("Rockets cost half as much", "They are ready in half the time"), hunter=("Missiles against satellites, in a war",), tough=("Satellites last nearly twice as long", "A solar storm destroys 10% of them instead of 32%"))
-KNOWS = {"United States": "rockets eyes navi inet heavy crew station reuse hunter", "China": "rockets eyes navi inet heavy crew station hunter", "Russia": "rockets eyes navi heavy crew station hunter", "India": "rockets eyes navi heavy hunter", "France": "rockets eyes navi heavy", "Japan": "rockets eyes navi heavy", "Germany": "eyes navi", "Italy": "rockets eyes navi", "United Kingdom": "eyes inet", "South Korea": "rockets eyes", "Israel": "rockets eyes", "Iran": "rockets", "North Korea": "rockets", "New Zealand": "rockets", "Ukraine": "rockets",
+             navi=("Navigation satellites", "With four of them: long-range fire +8%, planes +6%, ships +4%"), inet=("Internet satellites, which earn money every day",), reuse=("Rockets cost half as much", "They are ready in half the time"), hunter=("Missiles against satellites, in a war",), tough=("Satellites last nearly twice as long", "A solar storm destroys 10% of them instead of 32%"),
+             landers=("Robots that look at the Moon and at Mars", "People can only live where a robot has been"), moonbase=("Your own bases on the Moon, press M",), icewater=("Ice mines, for water", "Air plants, which make air out of water"), gardens=("Greenhouses: food, and a little air",), marsway=("Bases on Mars. Ships can leave every 26 months and need 7 months",), dust=("Bases build their own houses, without a rocket and for 40% of the price", "Twice as many people in every home"), fastship=("Mars in 70 days instead of 210", "Ships leave whenever you like"))
+KNOWS = {"United States": "rockets eyes navi inet heavy crew station reuse hunter landers", "China": "rockets eyes navi inet heavy crew station hunter landers", "Russia": "rockets eyes navi heavy crew station hunter", "India": "rockets eyes navi heavy hunter landers", "France": "rockets eyes navi heavy", "Japan": "rockets eyes navi heavy landers", "Germany": "eyes navi", "Italy": "rockets eyes navi", "United Kingdom": "eyes inet", "South Korea": "rockets eyes", "Israel": "rockets eyes", "Iran": "rockets", "North Korea": "rockets", "New Zealand": "rockets", "Ukraine": "rockets",
          **{c: "eyes" for c in ("Spain", "Canada", "Turkey", "Brazil", "Argentina", "Finland", "United Arab Emirates", "Poland", "Kazakhstan", "Taiwan")}}          # what they can do in January 2026
 # ---- space. Satellites: eyes show armies, the second kind shows the way, the third earns money
 EYE, NAVI, INET = 0, 1, 2; SAT = ("Eyes", "Navigation", "Internet"); SATS = ("eye satellite", "navigation satellite", "internet satellite"); SATTECH = ("eyes", "navi", "inet"); SATCOST = (1200., 700., 500.)
@@ -620,6 +630,20 @@ SPACEFLEET = """United States 8 4 14 60;China 8 4 5 50;Russia 3 4 0 60;France 2 
 WATCHES = {"United States": "Russia,China,North Korea,Iran,Venezuela,Belarus,Syria,Pakistan", "China": "Taiwan,United States,India,Japan,Vietnam,South Korea,Philippines,Russia", "Russia": "Ukraine,Poland,Georgia", "France": "Russia,Mali", "Germany": "Russia", "Italy": "Libya", "United Kingdom": "Russia", "India": "Pakistan,China", "Japan": "China,North Korea", "Israel": "Iran,Lebanon", "South Korea": "North Korea", "Turkey": "Syria", "Iran": "Israel", "Ukraine": "Russia", "Taiwan": "China", "Poland": "Russia", "Finland": "Russia"}
 PADS = (("United States", "Cape Canaveral", 28.5, -80.7, 1), ("United States", "Vandenberg", 34.7, -120.4, 1), ("China", "Jiuquan", 40.9, 100.2, 1), ("China", "Xichang", 28.2, 102.1, 1), ("China", "Wenchang", 19.6, 110.8, 1), ("Russia", "Plesetsk", 62.9, 40.6, 1), ("Russia", "Vostochny", 51.9, 128.3, 1), ("Kazakhstan", "Baikonur", 45.9, 63.3, 1), ("France", "Kourou", 5.1, -52.8, 1), ("India", "Sriharikota", 13.7, 80.1, 1), ("Japan", "Tanegashima", 30.5, 130.9, 1), ("South Korea", "Naro", 34.6, 127.4, 1), ("Israel", "Palmachim", 31.9, 34.8, 1), ("Iran", "Semnan", 35.2, 53.9, 1), ("North Korea", "Sohae", 39.7, 124.8, 1), ("New Zealand", "Mahia", -39.0, 177.8, 1))
 HOMES = (dict(name="International Space Station", lead="United States", who="United States,Russia,Japan,Canada,Germany,France,Italy,United Kingdom,Spain,Netherlands,Belgium,Denmark,Norway,Sweden,Switzerland", parts=[3, 4, 4, 2], since=-24 * 9900, end="2031-01-20"), dict(name="Tiangong", lead="China", who="China", parts=[1, 2, 2, 1], since=-24 * 1700, end=""))          # the plan is to let the old station fall into the Pacific early in 2031
+
+# ---- the Moon and Mars. Everything a rocket carries there has a number from 30 on; "to" is the world (0 or 1) times 10000 plus the province
+MOON, MARS = 0, 1; FAR = ("moon", "mars"); FARNAME = ("the Moon", "Mars"); FARMANY = 10000; FREE = 300          # FREE and FREE + 1 stand for the people up there who govern themselves
+ROBOT, SETTLERS, FARPART, NEWCOMERS, LANDING = 30, 31, 32, 40, 41          # 32 to 39 are the eight parts of a base
+BASEPART = tuple(dict(name=n, price=p, uses=u, know=t, text=x) for n, p, u, t, x in (
+    ("Home", 1500., 1, "", "room for {} people"), ("Solar field", 800., 0, "", "{} power here"), ("Reactor", 3000., 0, "", "30 power, by day and by night"), ("Ice mine", 1500., 3, "icewater", "{} water a day here"),
+    ("Air plant", 1500., 3, "icewater", "air for 16 people, out of water"), ("Greenhouse", 1800., 4, "gardens", "food for 10 people, and a little air"), ("Mine", 2500., 5, "", "earns {} a day here"), ("Laboratory", 2500., 4, "", "your research is 2% faster")))
+HUT, SUNFIELD, PILE, ICEPIT, AIRPLANT, GLASSHOUSE, OREPIT, FARLAB = range(8)
+FARLOAD = {ROBOT: 600., SETTLERS: 5000., NEWCOMERS: 900., LANDING: 700.}; FARRIDE = (2., 3.); BRINGS = (.30, .85); CARE = (0., .12, .30); CREW, TROOP = 8, 12          # prices in $m: the load, how many times a normal ride, one unit of air, water or food from the Earth, what better care costs for each person a day
+ORE, HOMEMADE = 2.5, .4                               # what one mine earns a day for every step of ore, and how much cheaper it is to build up there
+LOOKED, ROBOTS, BASES, MOSTPARTS = 110, 3, 6, 44           # days a robot needs for a region, robots and bases of one country on one world, parts of one base
+SYNODIC, FIRSTGATE, GATE, MARSTRIP, MOONTRIP = 780, 323, 30, 210, 4          # Mars is near every 780 days, for the first time on 20 November 2026; ships leave up to 30 days before and after
+ROVERS = (("China", 0, -45.5, 177.6, "2028-06-01"), ("United States", 1, -4.6, 137.4, "2029-10-01"), ("United States", 1, 18.4, 77.5, "2032-06-01"))          # the robots that drive up there in January 2026, and until when they may last
+SEEN = (("Mare Tranquillitatis", "Mare Imbrium", "Von Kármán"), ("Gale", "Jezero")); FREENAME = ("Luna", "Republic of Mars"); FREETAG = ("LUN", "MRS"); FREECOL = ((92, 186, 196), (120, 196, 118)); GIFTS = ("Ice", "Ore", "Sunlight")
 
 class Arms:
     """Ships, planes and nuclear weapons: the part of the world (class Sim) that is about the sea and the sky."""
@@ -1117,10 +1141,11 @@ class Space:
         if f["id"] == "fusion" and first: self.paper("fusion", c); self.say(f"{self.name(c)} opens the first fusion plant of the world", self.seat[c], None, c)
         elif f["id"] == "crew": self.paper("astronaut", c, 0, (c,)); self.tell(f"{self.name(c)} sends its own astronauts into space", self.seat[c], None, c, but=c)
         elif first: self.tell(f"{self.name(c)} is the first with something new: {f['name'].lower()}", self.seat[c], None, c, but=c)
+    def dreams_far(self, c): return bool(self.Fac[c] >= (15 if self.tech[c, TECH["heavy"]] else 30))          # does a computer country think about other worlds at all? A small one never does
     def pick_study(self, c, r):                            # what a computer country is curious about
-        J = [j for j in range(NT) if self.open_study(c, j)]
+        J = [j for j in range(NT) if self.open_study(c, j) and (TECHS[j]["row"] < 6 or self.dreams_far(c))]
         if not J: return None
-        able = self.tech[c, TECH["rockets"]] or self.Fac[c] >= 30; war = bool(self.busy[c]); W = [((1.2, 1. + 1.4 * war, .8 * bool(self.shore[c]) + .15, 1., 1.5 if able else .12, 1.3 if able else .3 * bool(self.tech[c, TECH["eyes"]]))[TECHS[j]["row"]] + 1e-6) / (1 + .45 * TECHS[j]["col"]) for j in J]; return int(r.choice(J, p=np.array(W) / sum(W)))
+        able = self.tech[c, TECH["rockets"]] or self.Fac[c] >= 30; war = bool(self.busy[c]); W = [((1.2, 1. + 1.4 * war, .8 * bool(self.shore[c]) + .15, 1., 1.5 if able else .12, 1.3 if able else .3 * bool(self.tech[c, TECH["eyes"]]), 1.6 if self.tech[c, TECH["heavy"]] else .2 * able)[TECHS[j]["row"]] + 1e-6) / (1 + .45 * TECHS[j]["col"]) for j in J]; return int(r.choice(J, p=np.array(W) / sum(W)))
     def study_mind(self, c):
         if len(self.study_.get(c, ())) >= self.labs(c) or self.bill[c] < 0 and self.money[c] < self.tax[c] * 30: return
         j = self.pick_study(c, self.rng)
@@ -1167,12 +1192,13 @@ class Space:
             elif q[3] <= 0: self.flights.remove(q); self.lift_off(q)
     def lift_off(self, q):
         c, kind, n, _, h, s = q[:6]; name, p = self.pad_spot(s); ok = bool(self.rng.random() >= self.risk(c, h)) or c in self.quick; self.flown[c] += 1; self.flown[h] += h != c; self.rising = (self.rising + [[int(self.t), int(p), int(kind), int(c), ok, len(self.rising) and self.rising[-1][5] + 1 or 1, int(q[7])]])[-6:]
-        what = f"{'a ' if kind != LAB + 10 else 'a '}{PARTS[kind - 10].lower()}" if kind >= 10 else ("an " if kind != NAVI else "a ") + SATS[kind] if n == 1 else f"three {SATS[kind]}s"
+        what = f"{self.cargo(kind)} for {FARNAME[q[8] // FARMANY]}" if kind >= ROBOT else f"a {PARTS[kind - 10].lower()}" if kind >= 10 else ("an " if kind != NAVI else "a ") + SATS[kind] if n == 1 else f"three {SATS[kind]}s"
         if not ok: self.to(c, f"The rocket from {name} broke apart after two minutes. It carried {what}. Your engineers know why now", p, False); return
         if kind < 3:
             self.sats[c, kind] += n; self.to(c, f"The rocket from {name} has brought {what} into orbit", p, True)
             if not self.had[c]: self.had[c] = True; self.paper("satellite", c, 0, (c,), kind=int(kind)); self.tell(f"{self.name(c)} has its first satellite", p, None, c, but=c)
             kind == EYE and self.aim_eyes(c); self.look_up()
+        elif kind >= ROBOT: self.set_out(q, p)
         else: self.dock(c, kind - 10, p)
     # ---- satellites
     def age_day(self):                                     # nothing lasts for ever, and debris makes it worse
@@ -1239,13 +1265,13 @@ class Space:
     def sky_bill(self):                                    # what space costs and earns every day
         v = EARNS * self.sats[:, INET] * min(1., ENOUGH / max(1, int(self.sats[:, INET].sum())))
         for h in self.homes: v[h["who"]] -= self.keep_price(h)
-        return v
+        return v + self.far_bill()
     # ---- space stations
     def house_of(self, c): return next((h for h in self.homes if c in h["who"]), None)
     def crew_of(self, h): return 3 * min(h["parts"][HOME], h["parts"][WING]) if h["parts"][CORE] else 0
     def works(self, h): return min(h["parts"][LAB], 2 * h["parts"][WING], self.crew_of(h))          # laboratories with power and people in them
     def keep_price(self, h): return (KEEP * sum(h["parts"]) + 1.5 * self.crew_of(h)) * (.5 if self.tech[h["lead"], TECH["loop"]] else 1) / len(h["who"])          # for every partner
-    def on_the_way(self, c): h = self.house_of(c); who = h["who"] if h else [c]; n = [0] * 4; [n.__setitem__(q[1] - 10, n[q[1] - 10] + 1) for q in self.flights if q[1] >= 10 and q[0] in who]; return n
+    def on_the_way(self, c): h = self.house_of(c); who = h["who"] if h else [c]; n = [0] * 4; [n.__setitem__(q[1] - 10, n[q[1] - 10] + 1) for q in self.flights if 10 <= q[1] < 20 and q[0] in who]; return n
     def why_not_part(self, c, j):
         if not self.tech[c, TECH["station"]]: return "First research “A home in orbit”"
         h = self.house_of(c); P = [a + b for a, b in zip(h["parts"] if h else [0] * 4, self.on_the_way(c))]
@@ -1334,10 +1360,315 @@ class Space:
         for c, v in q["tech"].items(): self.tech[land(c), [TECH[a] for a in v.split() if a in TECH]] = True
         for c, v in q["sats"].items(): need(len(v) == 3 and all(0 <= int(n) < 10000 for n in v)); self.sats[land(c)] = v
         for k, a in (("flown", self.flown), ("hunted", self.hunted)): [a.__setitem__(land(c), int(v)) for c, v in q[k].items()]
-        self.had[[land(c) for c in q["had"]]] = True; self.headstart = {land(c): float(v) for c, v in q.get("ahead", {}).items()}; self.study_ = {land(c): [[TECH[a], float(d), float(v)] for a, d, v in L if a in TECH] for c, L in q["study"].items()}; self.gaze = {land(c): [land(b) for b in v] for c, v in q["gaze"].items()}; self.junk = float(q["junk"]); self.homenr = int(q["homenr"]); self.flights = [[int(v) for v in f[:6]] + [float(f[6]), int(f[7])] for f in q["flights"]]; need(all(0 < f[5] < len(self.S) for f in self.flights))
+        self.had[[land(c) for c in q["had"]]] = True; self.headstart = {land(c): float(v) for c, v in q.get("ahead", {}).items()}; self.study_ = {land(c): [[TECH[a], float(d), float(v)] for a, d, v in L if a in TECH] for c, L in q["study"].items()}; self.gaze = {land(c): [land(b) for b in v] for c, v in q["gaze"].items()}; self.junk = float(q["junk"]); self.homenr = int(q["homenr"]); self.flights = [[int(v) for v in f[:6]] + [float(f[6]), *map(int, f[7:])] for f in q["flights"]]; need(all(0 < f[5] < len(self.S) and (f[1] < ROBOT or len(f) == 9 and f[8] // FARMANY in (0, 1) and 0 < f[8] % FARMANY < far(f[8] // FARMANY).n) for f in self.flights))
         self.homes = [dict(id=int(h["id"]), name=str(h["name"])[:40], lead=land(h["lead"]), who=[land(c) for c in h["who"]], parts=[max(0, min(MOST_PARTS, int(n))) for n in h["parts"]], since=int(h["since"]), end=int(h["end"])) for h in q["homes"]]
 
-class Sim(Arms, Space):
+_far = {}
+def far(i):                                                # the map of the Moon or of Mars, loaded once. Nobody changes it: who owns what is worked out from the bases
+    if i not in _far:
+        w = _far[i] = World(FAR[i]); w.vec = unit(w.lat.astype(float), w.lon.astype(float)); w.next = [[] for _ in range(w.n)]
+        for a, b in w.near.tolist():
+            if a and b: w.next[a].append(b); w.next[b].append(a)
+        w.inside = [np.flatnonzero(w.state == s) for s in range(len(w.states))]; w.region = {q[0]: s for s, q in enumerate(w.states)}
+    return _far[i]
+def far_spot(w, p): return -((w + 1) * FARMANY + int(p))   # a place up there, written like a place on the Earth but below zero
+def far_at(q): return (-q) // FARMANY - 1, (-q) % FARMANY
+def far_place(w, p): W = far(w); return W.place(p) or W.states[W.state[p]][0]
+
+class Worlds:
+    """The Moon and Mars: robots, rockets that go there, bases and the people who live in them. A part of Sim."""
+    def start_worlds(self, late=False):                    # late: a game saved before one could go there
+        self.bases, self.robots, self.ships, self.landed, self.free, self.farnr, self.claim_, self.farmod = [], [], [], [], [None, None], 0, {}, {}; self.maps = [np.zeros(len(far(i).states), int) for i in (0, 1)]
+        for i, L in enumerate(SEEN): self.maps[i][[far(i).region[n] for n in L]] = LOOKED
+        for a, i, la, lo, end in ROVERS:
+            end = (datetime.fromisoformat(end) - START).days; self.farnr += 1; p = int(np.argmax(far(i).vec[1:] @ unit(la, lo))) + 1; q = self.t // 24 + 400 * late
+            if max(end, q) > self.t // 24: self.robots.append([self.farnr, self.id[a], i, p, p, 30, max(end, q)])
+    # ---- the sky between the worlds
+    def gate(self, t=None): d = (self.t if t is None else t) // 24; q = (d - FIRSTGATE + GATE) % SYNODIC; return 0 if q <= 2 * GATE else SYNODIC - q          # days until ships can leave for Mars, 0: now
+    def gate_ends(self): return 2 * GATE - (self.t // 24 - FIRSTGATE + GATE) % SYNODIC
+    def far_days(self, c, w): return MOONTRIP if w == MOON else 70 if self.tech[c, TECH["fastship"]] else MARSTRIP
+    def cargo(self, kind): return {ROBOT: "a robot", SETTLERS: "the first people for a base", NEWCOMERS: f"{CREW} people", LANDING: f"{TROOP} soldiers"}.get(kind) or (lambda n: ("an " if n[0] in "AEIOU" else "a ") + n.lower())(BASEPART[kind - FARPART]["name"])
+    # ---- bases and their land
+    def base_of(self, i): return next((b for b in self.bases if b["id"] == i), None)
+    def base_at(self, w, p): return next((b for b in self.bases if b["w"] == w and b["p"] == p), None)
+    def far_name(self, c): return self.free[c - FREE]["name"] if c >= FREE else self.name(c)
+    def base_land(self, b): return min(45, 3 + int(b["pop"] // 5) + sum(b["parts"]) // 2)
+    def claims(self, w):                                   # whose land every province is, and to which base it belongs
+        L = [b for b in self.bases if b["w"] == w]; key = tuple((b["id"], b["c"], b["p"], self.base_land(b)) for b in L); old = self.claim_.get(w)
+        if old and old[0] == key: return old[1], old[2]
+        W = far(w); who, base = np.zeros(W.n, int), np.zeros(W.n, int); left = {b["id"]: self.base_land(b) for b in L}; H = [(0., b["id"], b["p"], b["c"]) for b in L]; heapq.heapify(H); at = {b["id"]: W.vec[b["p"]] for b in L}
+        while H:                                           # every base takes the nearest land that is still free
+            d, i, p, c = heapq.heappop(H)
+            if base[p] or not left[i]: continue
+            base[p], who[p] = i, c; left[i] -= 1; [heapq.heappush(H, (float(1 - W.vec[q] @ at[i]), i, q, c)) for q in W.next[p] if not base[q]]
+        self.claim_[w] = (key, who, base); return who, base
+    def gifts(self, w, p): W = far(w); return W.gifts[W.state[p]]
+    def known(self, w, p): return bool(self.maps[w][far(w).state[p]] >= LOOKED)
+    def balance(self, b):                                  # what a base makes and what it needs, every day
+        n, c, w = b["parts"], b["c"], b["w"]; ice, ore, sun = self.gifts(w, b["p"]); T = self.tech[c] if c < FREE else np.ones(NT, bool); pop = b["pop"]
+        need = sum(k * q["uses"] for k, q in zip(n, BASEPART)); made = n[SUNFIELD] * (1 + 3 * sun) + n[PILE] * 30; f = min(1., made / max(need, 1e-9)); hands = min(1., pop / max(1., 3. * n[OREPIT] + 3. * n[FARLAB] + n[GLASSHOUSE])); go = f * hands
+        water = n[ICEPIT] * 8 * ice * f; air = n[AIRPLANT] * 16 * f + n[GLASSHOUSE] * 3 * go; food = n[GLASSHOUSE] * 10 * go; dry = pop + n[AIRPLANT] * 3 * f + n[GLASSHOUSE] * 2 * f; buy = max(0., dry - water) + max(0., pop - air) + max(0., pop - food)
+        he3 = 2. if w == MOON and self.tech[:, TECH["fusion"]].any() else 1.; earn = n[OREPIT] * ORE * ore * go * he3; labs = int(n[FARLAB] * go + .01)
+        return dict(power=(made, need), water=(water, dry), air=(air, pop), food=(food, pop), room=n[HUT] * (CREW * 2 if T[TECH["dust"]] else CREW), buy=buy, cost=buy * BRINGS[w] + sum(n) * (.3, .6)[w] + pop * CARE[b["treat"]], earn=earn, labs=labs, work=f, hands=hands, he3=he3)
+    @staticmethod
+    def own_share(q): return [min(1., q[k][0] / max(q[k][1], 1e-9)) for k in ("air", "water", "power", "food")]
+    def friends_up(self, c, w): f = self.free[w]; return f is not None and f["rel"].get(c, 10.) >= 10 and c not in f["foe"]
+    def far_trade(self, c, w):                             # what the people who are free up there bring to a friendly country, every day
+        f = self.free[w]
+        if not self.friends_up(c, w) or not (self.tech[c, TECH["landers"]] or f["rel"].get(c, 0) >= 40): return 0.
+        return 1.6 * math.sqrt(sum(b["pop"] for b in self.bases if b["c"] == FREE + w)) * f["rel"].get(c, 10.) / 60
+    def far_bill(self):
+        v = np.zeros(self.C)
+        for b in self.bases:
+            if b["c"] < FREE: q = self.balance(b); v[b["c"]] += q["earn"] - q["cost"]
+        for w in (0, 1):
+            if self.free[w]: v += [self.far_trade(c, w) if self.exists[c] else 0. for c in range(self.C)]
+        return v
+    # ---- sending things there
+    def coming(self, c, w, p, kinds): return sum(q[0] == c and q[1] in kinds and q[8] == w * FARMANY + p for q in self.flights) + sum(s[1] == c and s[2] in kinds and s[3:5] == [w, p] for s in self.ships)
+    def underway(self, c, w, kind): return sum(q[0] == c and q[1] == kind and q[8] // FARMANY == w for q in self.flights) + sum(s[1] == c and s[2] == kind and s[3] == w for s in self.ships)
+    def far_price(self, c, kind, w, h): return (BASEPART[kind - FARPART]["price"] if FARPART <= kind < NEWCOMERS else FARLOAD[kind]) + self.ride_price(c, h, True) * FARRIDE[w]
+    def why_no_part(self, c, b, j):                        # may this base get this part?
+        q = BASEPART[j]
+        if q["know"] and not self.tech[c, TECH[q["know"]]]: return f"First research “{TECHS[TECH[q['know']]]['name']}”"
+        if j == ICEPIT and not self.gifts(b["w"], b["p"])[0]: return "There is no ice here"
+        return "This base is large enough" if sum(b["parts"]) + len(b["make"]) + self.coming(c, b["w"], b["p"], range(FARPART, NEWCOMERS)) >= MOSTPARTS else None
+    def why_not_fly(self, c, kind, w, p):
+        T, W = self.tech[c], far(w); b = self.base_at(w, p); first = lambda t: f"First research “{TECHS[TECH[t]]['name']}”"
+        if not T[TECH["landers"]]: return first("landers")
+        if kind != ROBOT and not T[TECH["moonbase"]]: return first("moonbase")
+        if kind != ROBOT and w == MARS and not T[TECH["marsway"]]: return first("marsway")
+        if kind == ROBOT:
+            if sum(r[1] == c and r[2] == w for r in self.robots) + self.underway(c, w, ROBOT) >= ROBOTS: return f"Three robots on {FARNAME[w]} are enough for one country"
+        elif kind == SETTLERS:
+            own = self.claims(w)[0][p]
+            if not self.known(w, p): return "First a robot has to look at this region"
+            if own: return "This land is yours already" if own == c else f"This land belongs to {self.far_name(own)}"
+            if self.underway(c, w, SETTLERS): return "Your people are on their way to another place there"
+            if sum(b["c"] == c and b["w"] == w for b in self.bases) >= BASES: return "Six bases on one world are enough for one country"
+        else:
+            if b is None: return "There is no base here any more"
+            if kind == LANDING:
+                if not (c in self.free[w]["foe"] if b["c"] >= FREE else b["c"] == c or self.war[c, b["c"]]): return "Only in a war"
+            elif b["c"] != c: return "This base is not yours"
+            elif kind == NEWCOMERS:
+                if b["pop"] + CREW * (1 + self.coming(c, w, p, (NEWCOMERS,))) > self.balance(b)["room"] + .5: return "Nobody has room for them. Build another home first"
+            elif (why := self.why_no_part(c, b, kind - FARPART)): return why
+        h = self.host_for(c, True)
+        if h is None: return "You need a launch site and heavy rockets, or a friend who has both"
+        if sum(q[0] == c for q in self.flights) >= 8: return "Eight rockets are waiting already"
+        return "Not enough money" if self.money[c] < self.far_price(c, kind, w, h[0]) else None
+    def send_far(self, c, kind, w, p):
+        why = self.why_not_fly(c, kind, w, p)
+        if why: return why
+        h, s = self.host_for(c, True); v = self.far_price(c, kind, w, h); self.money[c] -= v; self.flights.append([int(c), int(kind), 1, self.pad_days(c, h), int(h), int(s), float(v), 1, int(w * FARMANY + p)])
+        if h != c: self.money[h] += self.ride_price(c, h, True) * FARRIDE[w] / 3; self.befriend(c, h, 1)
+        c in self.quick and self.pad_day(c)
+    def set_out(self, q, p0):                              # the rocket has reached space
+        c, kind = q[0], q[1]; w, p = divmod(q[8], FARMANY); wait = 0 if w == MOON or self.tech[c, TECH["fastship"]] or c in self.quick else self.gate(); days = self.far_days(c, w); self.farnr += 1; self.ships.append([self.farnr, c, kind, w, p, wait, days, days])
+        self.to(c, f"{self.cargo(kind).capitalize()}: on the way to {FARNAME[w]}" + (f". The ship waits in orbit for {many(wait, 'day')}, until Mars is near" if wait > 1 else f", {many(days, 'day')} of flight"), p0, True); b = self.base_at(w, p)
+        if kind == LANDING and b and b["c"] < FREE and b["c"] != c: self.to(b["c"], f"{self.name(c)} sends soldiers to {b['name']}. They land in {many(wait + days, 'day')}", far_spot(w, p), False)
+    def why_not_make(self, c, b, j):                      # built up there, out of dust and ore, without a rocket
+        if not self.tech[c, TECH["dust"]]: return f"First research “{TECHS[TECH['dust']]['name']}”"
+        if not b["parts"][OREPIT]: return "Without a mine there is nothing to build with"
+        if len(b["make"]) >= 4: return "Four things are being built already"
+        return self.why_no_part(c, b, j) or ("Not enough money" if self.money[c] < BASEPART[j]["price"] * HOMEMADE else None)
+    def build_far(self, c, b, j):
+        why = self.why_not_make(c, b, j)
+        if why: return why
+        self.money[c] -= BASEPART[j]["price"] * HOMEMADE; b["make"].append([int(j), 1 if c in self.quick else 60])
+    # ---- arriving
+    def ship_day(self):
+        for s in self.ships[:]:
+            c, w = s[1], s[3]; fast = c in self.quick or bool(self.tech[c, TECH["fastship"]])
+            if not self.exists[c]: self.ships.remove(s); continue
+            if s[5] > 0: s[5] = 0 if fast else self.gate(); s[7] = s[6] = self.far_days(c, w)
+            if s[5] > 0: continue
+            s[6] = 0 if c in self.quick else s[6] - 1
+            if s[6] <= 0: self.ships.remove(s); self.touch_down(c, s[2], w, s[4])
+    def touch_down(self, c, kind, w, p):
+        W = far(w); at = far_spot(w, p); b = self.base_at(w, p); ok = True; where = far_place(w, p)
+        if kind == ROBOT:
+            ok = bool(self.rng.random() > .08); self.farnr += 1; first = not any(r[1] == c for r in self.robots)
+            if ok: self.robots.append([self.farnr, c, w, p, p, 30, self.t // 24 + 2200]); self.to(c, f"Your robot has landed on {FARNAME[w]}, near {where}", at, True); first and self.tell(f"A robot of {self.name(c)} has landed on {FARNAME[w]}", at, None, c, but=c)
+            else: self.to(c, f"Your robot was too fast and broke when it came down on {FARNAME[w]}", at, False)
+        elif kind == SETTLERS:
+            who = self.claims(w)[0]
+            if who[p]: q = [n for n in np.argsort(-(W.vec @ W.vec[p]))[:200].tolist() if n and not who[n]]; p = q[0] if q else 0; at = far_spot(w, p); where = far_place(w, p) if p else ""
+            if p: self.settle_far(c, w, p)
+            else: self.to(c, "Your people found no free land and came home again", self.seat[c], False)
+        elif kind == LANDING: ok = b is not None and self.storm_base(c, b, TROOP)
+        elif b is None or b["c"] != c: ok = False; self.to(c, f"{self.cargo(kind).capitalize()}: the ship found no base of yours at {where} and came home again", at, False)
+        elif kind == NEWCOMERS: b["pop"] += CREW; self.to(c, f"{CREW} new people have arrived in {b['name']}", at, True)
+        else: b["parts"][kind - FARPART] += 1; self.to(c, f"{b['name']} has {self.cargo(kind)} more" if b["parts"][kind - FARPART] > 1 else f"{b['name']} has {self.cargo(kind)} now", at, True)
+        if p: self.landed = (self.landed + [[int(self.t), w, int(p), int(kind), int(c), bool(ok), self.landed[-1][6] + 1 if self.landed else 1]])[-6:]
+    def settle_far(self, c, w, p, pop=4., parts=None):     # a new base
+        used = {b["name"] for b in self.bases}; n = far_place(w, p); name = n; k = 2
+        while name in used: name = f"{n} {k}"; k += 1
+        first = not any(b["w"] == w for b in self.bases); self.farnr += 1; b = dict(id=self.farnr, w=int(w), p=int(p), c=int(c), was=int(c), name=name, pop=float(pop), mood=70., bond=85., parts=list(parts or [1, 1, 0, 0, 0, 0, 0, 0]), make=[], guard=0, treat=1, since=int(self.t), no=0, asked=0, hungry=0); self.bases.append(b); s = far(w).state[p]; self.maps[w][s] = LOOKED
+        if c < FREE:
+            new = not any(q["c"] == c and q["w"] == w and q is not b for q in self.bases); self.to(c, f"Your people live in {name} on {FARNAME[w]} now", far_spot(w, p), True)
+            if first or new: self.paper("moonhome" if w == MOON else "marshome", c, 0, None if first else (c,), p=far_spot(w, p), name=name, first=first)
+            if first: self.say(f"{self.name(c)} builds the first base on {FARNAME[w]}", far_spot(w, p), None, c)
+        self.farmod_now(); return b
+    def storm_base(self, c, b, n):                         # soldiers come down next to a base
+        r, w = self.rng, b["w"]; o = b["c"]; at = far_spot(w, b["p"])
+        if o == c: b["guard"] += n; self.to(c, f"{n} soldiers guard {b['name']} now", at, True); return True
+        foe = c in self.free[w]["foe"] if o >= FREE else self.war[c, o]
+        if not foe: self.to(c, f"The war is over. Your soldiers turned back before they reached {b['name']}", at, None); return False
+        a = n * r.uniform(.75, 1.3) * (1 + float(self.mods["atk"][c])); d = (b["guard"] + .12 * b["pop"] + 1) * 1.25 * r.uniform(.75, 1.3) * (1 + (float(self.mods["def"][o]) if o < FREE else 0))
+        if a <= d: b["guard"] = max(0, int(round(b["guard"] - a * .6))); self.to(c, f"Your soldiers could not take {b['name']}", at, False); o < FREE and self.to(o, f"{b['name']} has beaten back soldiers of {self.name(c)}", at, True); return False
+        b.update(c=int(c), guard=max(2, int(round((a - d) / 1.5))), mood=max(5., b["mood"] - 30), bond=22., pop=max(1., b["pop"] * .9), no=0, treat=1, asked=int(self.t + 24 * 700)); self.asks_gone(b); self.paper("basetaken", c, o if o < FREE else 0, (c, o) if o < FREE else (c,), p=at, name=b["name"], w=w, old=self.far_name(o)); self.tell(f"{self.name(c)} takes {b['name']} on {FARNAME[w]}", at, {c: True, o: False}, c, *([o] if o < FREE else [])); self.farmod_now(); return True
+    def asks_gone(self, b): [setattr(s, "asks", [q for q in s.asks if not (q["kind"] == "colony" and q["who"] == b["id"])]) for s in self.seats]
+    # ---- robots drive from province to province; a region is known after some weeks
+    def robot_day(self):
+        for r in self.robots[:]:
+            _, c, w, p, q, left, end = r; W = far(w); s = W.state[p]; was = self.maps[w][s]; self.maps[w][s] = min(LOOKED, was + 1)
+            if was < LOOKED <= self.maps[w][s]: g = W.gifts[s]; self.to(c, f"Your robot has seen all of {W.states[s][0]}: " + (listed([t.lower() for t, v in zip(("ice", "ore", "sunlight"), g) if v > 1]) or "little of use"), far_spot(w, p), True)
+            if self.t // 24 >= end or not self.exists[c]: self.robots.remove(r); self.to(c, f"Your robot near {far_place(w, p)} does not answer any more", far_spot(w, p), None); continue
+            r[5] -= 1
+            if r[5] <= 0: r[3] = q; r[4], r[5] = self.robot_way(r), 30
+    def robot_way(self, r):                                # on through a region that nobody knows, or to the nearest one
+        W = far(r[2]); M = self.maps[r[2]]; p = r[3]; busy = {W.state[x[3]] for x in self.robots if x is not r and x[2] == r[2]}; good = lambda q: M[W.state[q]] < LOOKED and W.state[q] not in busy
+        if good(p): L = [q for q in W.next[p] if W.state[q] == W.state[p]]; return int(self.rng.choice(L)) if L else p
+        seen, L = {p: p}, [p]
+        while L:
+            new = []
+            for a in L:
+                for q in W.next[a]:
+                    if q not in seen:
+                        seen[q] = q if a == p else seen[a]
+                        if good(q): return seen[q]
+                        new.append(q)
+            L = new
+        return int(self.rng.choice(W.next[p])) if W.next[p] else p
+    # ---- the people up there
+    def base_day(self):
+        for b in self.bases[:]:
+            c, w = b["c"], b["w"]; own = c < FREE; at = far_spot(w, b["p"])
+            if own and not self.exists[c]: self.orphan(b); continue
+            q = self.balance(b); room = q["room"]; pop = b["pop"]; poor = own and self.money[c] < 0 and q["buy"] > .5; b["hungry"] = min(90, b["hungry"] + 1) if poor else max(0, b["hungry"] - 2)
+            if b["hungry"] == 5 and poor: self.to(c, f"Your country is in debt, and no supplies come to {b['name']} any more", at, False)
+            a, wa, po, fo = self.own_share(q); goal = 58 + (-20, 0, 16)[b["treat"]] + 18 * ((a + wa + fo) / 3 - .4) - 12 * (pop > room + .5) - 1.2 * b["hungry"] - 8 * (1 - po); b["mood"] = float(np.clip(b["mood"] + np.clip(goal - b["mood"], -.4, .2), 0, 100))
+            if b["hungry"] > 12:
+                b["pop"] = pop * .985
+                if b["pop"] < 1: self.bases.remove(b); self.asks_gone(b); self.to(c, f"{b['name']} is empty. The last people have come home", at, False); self.farmod_now(); continue
+            elif pop < room and b["mood"] > 30: b["pop"] = min(float(room), pop + (pop * .0009 * b["mood"] / 60 + (.012, .005)[w]) * (1.6 if not own else 1))
+            if b["make"]:
+                m = b["make"][0]; m[1] = 0 if own and c in self.quick else m[1] - 1
+                if m[1] <= 0: b["make"].pop(0); b["parts"][m[0]] += 1; own and self.to(c, f"{b['name']} has finished {self.cargo(FARPART + m[0])}", at, True)
+            if own: self.bond_day(b)
+        self.farmod_now()
+    def bond_parts(self, b):                               # why a base stays loyal, or not
+        return [("A new base", 92.), ("They are many now", -.55 * min(b["pop"], 150)), ("More and more were born there", -min(16., .8 * (self.t - b["since"]) / 8766)), ("Mars is far away", -6. * (b["w"] == MARS)), ("You are strict with them" if b["treat"] == 0 else "You treat them well", (-20., 0., 15.)[b["treat"]]), ("They are not happy" if b["mood"] < 60 else "They are happy", (b["mood"] - 60) * .3), ("You said no when they asked", -14. * b["no"]), ("They are proud of your country", 100. * float(self.mods["bond"][b["c"]]) if b["c"] < FREE else 0.)]
+    def bond_goal(self, b): return float(np.clip(sum(v for _, v in self.bond_parts(b)), 0, 100))
+    def bond_day(self, b):                                 # those who were born up there have never seen the country that sends the bills
+        c = b["c"]; b["bond"] = float(np.clip(b["bond"] + np.clip(self.bond_goal(b) - b["bond"], -.06, .05), 0, 100))
+        if b["pop"] < 40 or self.t < b["asked"]: return
+        if b["bond"] < 15 or b["no"] >= 3 and b["bond"] < 35: self.set_loose(b, False); return
+        if b["bond"] < 45:
+            b["asked"] = int(self.t + 24 * 420)
+            if self.human[c]: self.ask(c, "colony", who=int(b["id"]), n=int(b["pop"]))
+            elif self.rng.random() < .55: self.set_loose(b, True)
+            else: b["no"] += 1
+    def set_loose(self, b, good):                          # a new civilization, or one more base for the one that is there
+        c, w = b["c"], b["w"]; f = self.free[w]; new = f is None; at = far_spot(w, b["p"])
+        if new: f = self.free[w] = dict(name=FREENAME[w], since=int(self.t), rel={}, foe=[], thanked=-9999)
+        f["rel"][c] = max(f["rel"].get(c, 0.), 65.) if good else -60.
+        if good: f["foe"] = [x for x in f["foe"] if x != c]
+        elif c not in f["foe"]: f["foe"].append(int(c))
+        b.update(c=FREE + w, no=0, bond=100., mood=min(100., b["mood"] + 25), treat=1); self.asks_gone(b); [q.update(bond=max(0., q["bond"] - 8)) for q in self.bases if q["c"] == c and q["w"] == w]
+        if new: self.paper("newworld", c, 0, None, p=at, w=w, name=f["name"], base=b["name"], good=good)
+        self.say(f"{b['name']} on {FARNAME[w]} {'is free' if good else 'breaks away from ' + self.name(c)}" + ("" if new else f" and joins {f['name']}"), at, {c: None if good else False}); self.farmod_now()
+    def orphan(self, b):                                   # the country is gone: whoever sits in its capital takes the base, a large one governs itself
+        o = b["c"]; h = int(self.w.holder[self.seat[o]]); small = b["pop"] < 40
+        if h and h != o and self.exists[h] and small: b.update(c=h, bond=40., no=0, asked=int(self.t + 24 * 400)); self.to(h, f"{b['name']} on {FARNAME[b['w']]} belongs to you now", far_spot(b["w"], b["p"]), True)
+        else: self.set_loose(b, True)
+    def far_labs(self):                                    # for every country: laboratories up there, and on how many worlds its people live
+        new = {}
+        for b in self.bases:
+            if b["c"] < FREE: q = new.setdefault(b["c"], [0, set()]); q[0] += self.balance(b)["labs"]; q[1].add(b["w"])
+        return {c: (min(8, n), len(s)) for c, (n, s) in new.items()}
+    def farmod_now(self):                                  # what all this changes at home
+        new = self.far_labs()
+        if new != self.farmod: old, self.farmod = self.farmod, new; [self.remod(c) for c in set(old) | set(new) if old.get(c) != new.get(c)]
+    # ---- the free worlds
+    def free_month(self, w):
+        f = self.free[w]; L = [b for b in self.bases if b["c"] == FREE + w]; r = self.rng
+        if not L: self.free[w] = None; return
+        for b in L:
+            if not b["make"] and sum(b["parts"]) < MOSTPARTS: b["make"].append([self.wants(b), 45])
+        f["rel"] = {int(c): float(v + np.clip((25 if c not in f["foe"] else -60) - v, -.4, .4)) for c, v in f["rel"].items() if self.exists[c]}; f["foe"] = [c for c in f["foe"] if self.exists[c]]
+        b = max(L, key=lambda b: b["pop"])
+        if b["pop"] > 60 and len(L) < 8 and r.random() < .12: p = self.best_place(w, FREE + w, b["p"]); p and (self.settle_far(FREE + w, w, p, 10., [2, 2, 0, 1, 1, 1, 0, 0]), b.update(pop=b["pop"] - 10))
+    def why_no_gift(self, c, w): f = self.free[w]; return "Nobody governs themselves there" if not f else "Wait a little before the next present" if self.t - f["thanked"] < 24 * 60 else "Not enough money" if self.money[c] < 2000 else None
+    def gift_far(self, c, w):
+        why = self.why_no_gift(c, w)
+        if why: return why
+        f = self.free[w]; self.money[c] -= 2000; f["thanked"] = int(self.t); f["rel"][c] = min(100., f["rel"].get(c, 10.) + 12)
+        if c in f["foe"] and f["rel"][c] > -20: f["foe"].remove(c); self.to(c, f"{f['name']} forgives you", self.seat[c], True)
+    def accept_far(self, c, w): f = self.free[w]; need(f and c in f["foe"]); f["foe"].remove(c); f["rel"][c] = max(-5., f["rel"].get(c, 0.)); self.to(c, f"You accept that {f['name']} is free", self.seat[c], None)
+    # ---- what computer countries do up there
+    def wants(self, b):                                    # the part a base needs most
+        q = self.balance(b); n, (ice, ore, sun) = b["parts"], self.gifts(b["w"], b["p"]); T = self.tech[b["c"]] if b["c"] < FREE else np.ones(NT, bool); made, uses = q["power"]; can = lambda j: not BASEPART[j]["know"] or T[TECH[BASEPART[j]["know"]]]; pop = b["pop"]
+        if made < uses + 5: return PILE if uses > 14 else SUNFIELD
+        for j, k in ((ICEPIT, "water"), (AIRPLANT, "air"), (GLASSHOUSE, "food")):
+            if can(j) and (j != ICEPIT or ice) and q[k][0] < q[k][1] * .95 and n[j] < 9: return j
+        if q["room"] - pop < 3: return HUT
+        return OREPIT if n[OREPIT] < 1 + pop // 14 else FARLAB if n[FARLAB] < min(5, 1 + pop // 12) else HUT
+    def best_place(self, w, c, near=0):                    # known land that nobody has, with ice, ore and sunlight
+        W = far(w); who = self.claims(w)[0]; S = [s for s in np.flatnonzero(self.maps[w] >= LOOKED).tolist() if s]; best = (0, 0)
+        for s in S:
+            P = [p for p in W.inside[s].tolist() if not who[p]]
+            if P: ice, ore, sun = W.gifts[s]; p = P[int(self.rng.integers(len(P)))]; v = 2 * min(ice, 2) + 1.3 * ore + sun + self.rng.uniform(0, 1.5) + (2.5 * float(W.vec[p] @ W.vec[near]) if near else 0); best = max(best, (v, p))
+        return best[1]
+    def world_mind(self, c):
+        T, r, F = self.tech[c], self.rng, float(self.Fac[c])
+        if not T[TECH["landers"]] or F < 40 or self.money[c] < self.tax[c] * 12 or self.bill[c] < -self.tax[c] * .05 or sum(q[0] == c for q in self.flights) >= 2: return
+        h = self.host_for(c, True)
+        if h is None: return
+        spare = self.money[c] / (5 if self.busy[c] else 2.5); can = lambda kind, w: spare > self.far_price(c, kind, w, h[0])
+        for w in (0, 1):
+            open_ = w == MOON or T[TECH["fastship"]] or self.gate() < 90; mine = [b for b in self.bases if b["c"] == c and b["w"] == w]
+            if not open_: continue
+            todo = np.flatnonzero(self.maps[w][1:] < LOOKED) + 1
+            if len(todo) and can(ROBOT, w) and sum(x[1] == c and x[2] == w for x in self.robots) + self.underway(c, w, ROBOT) < 1 + (F > 120) and r.random() < .3: P = far(w).inside[int(r.choice(todo))]; self.send_far(c, ROBOT, w, int(r.choice(P))); return
+            if not T[TECH["moonbase"]] or w == MARS and not T[TECH["marsway"]] or self.busy[c] and r.random() < .7: continue
+            if F >= 60 and len(mine) < 1 + (F > 150) + (F > 320) and not self.underway(c, w, SETTLERS) and all(b["pop"] > 14 for b in mine) and can(SETTLERS, w) and r.random() < .3:
+                p = self.best_place(w, c)
+                if p: self.send_far(c, SETTLERS, w, p); return
+            for b in mine:
+                if self.coming(c, w, b["p"], range(FARPART, LANDING)) or b["make"]: continue
+                j = self.wants(b); q = self.balance(b)
+                if q["room"] - b["pop"] >= CREW and b["pop"] < 30 and can(NEWCOMERS, w) and r.random() < .4: self.send_far(c, NEWCOMERS, w, b["p"]); return
+                if sum(b["parts"]) < 10 + F / 12 and r.random() < .6:
+                    if not self.why_not_make(c, b, j): self.build_far(c, b, j)
+                    elif can(FARPART + j, w): self.send_far(c, FARPART + j, w, b["p"]); return
+            foes = [b for b in self.bases if b["w"] == w and b["c"] < FREE and self.war[c, b["c"]]]
+            if foes and self.long_quarrel(c) and can(LANDING, w) and r.random() < .06 + .12 * float(self.temper[c]):
+                b = min(foes, key=lambda b: b["guard"])
+                for _ in range(1 + b["guard"] // 9): self.send_far(c, LANDING, w, b["p"])
+                return
+            if self.busy[c] and mine and r.random() < .1: b = min(mine, key=lambda b: b["guard"]); b["guard"] < TROOP and can(LANDING, w) and self.send_far(c, LANDING, w, b["p"])
+    def worlds_day(self):
+        d = self.t // 24; self.ship_day(); self.robot_day(); self.base_day()
+        for w, q in ((MOON, 7), (MARS, 22)):
+            if d % 30 == q and self.free[w]: self.free_month(w)
+        for c in range(1 + (d + 15) % 30, self.C, 30):
+            if self.exists[c] and not self.human[c]: self.world_mind(c)
+    # ---- saving, and the way it travels to friends
+    def pack_worlds(self, ships=True):
+        return dict(bases=[{**b, "pop": round(b["pop"], 2), "mood": round(b["mood"], 1), "bond": round(b["bond"], 1)} for b in self.bases], robots=[[int(v) for v in r] for r in self.robots], landed=[list(q) for q in self.landed], maps=[m.tolist() for m in self.maps], free=[f and {**f, "rel": [[int(c), round(v, 1)] for c, v in f["rel"].items()]} for f in self.free], nr=self.farnr, **(dict(ships=[[int(v) for v in s] for s in self.ships]) if ships else {}))
+    def unpack_worlds(self, d):
+        N = [far(i).n for i in (0, 1)]; land = lambda c, w: (need(0 < int(c) < self.C or int(c) == FREE + w), int(c))[1]; spot = lambda w, p: (need(w in (0, 1) and 0 < p < N[w]), p)[1]
+        self.free = [f and dict(name=str(f["name"])[:28], since=int(f["since"]), rel={land(c, -1): float(v) for c, v in f["rel"]}, foe=[land(c, -1) for c in f["foe"]], thanked=int(f["thanked"])) for f in d["free"]]; need(len(self.free) == 2 and all(self.free[b["w"]] for b in d["bases"] if b["c"] >= FREE))
+        self.bases = [dict(id=int(b["id"]), w=int(b["w"]), p=spot(int(b["w"]), int(b["p"])), c=land(b["c"], b["w"]), was=int(b["was"]), name=str(b["name"])[:28], pop=float(b["pop"]), mood=float(b["mood"]), bond=float(b["bond"]), parts=[max(0, min(MOSTPARTS, int(v))) for v in b["parts"]], make=[[int(j), int(n)] for j, n in b["make"]], guard=int(b["guard"]), treat=int(b["treat"]), since=int(b["since"]), no=int(b["no"]), asked=int(b["asked"]), hungry=int(b["hungry"])) for b in d["bases"]]
+        need(all(len(b["parts"]) == 8 and b["treat"] in (0, 1, 2) and all(0 <= j < 8 for j, _ in b["make"]) for b in self.bases)); self.robots = [[int(v) for v in r] for r in d["robots"]]; [(spot(r[2], r[3]), spot(r[2], r[4])) for r in self.robots]; self.landed = [list(q) for q in d["landed"]]
+        for m, v in zip(self.maps, d["maps"]): need(len(v) == len(m)); m[:] = v
+        self.farnr = int(d["nr"])
+        if "ships" in d: self.ships = [[int(v) for v in s] for s in d["ships"]]; [spot(s[3], s[4]) for s in self.ships]
+        self.farmod = self.far_labs()
+class Sim(Arms, Space, Worlds):
     """Everything that happens as time goes by. hour() moves and fights; every 24th hour day() runs the economy."""
     F = dict(owner=np.int32, kind=np.int32, loc=np.int32, nxt=np.int32, prog=np.float32, need=np.float32, str=np.float32, ready=np.float32, dug=np.float32, sup=np.float32, job=np.int32, back=bool, alive=bool, num=np.int32, foe=np.int32, fought=np.int32, army=np.int32, aim=np.int32)
     def __init__(self, w, seed=1):
@@ -1380,7 +1711,7 @@ class Sim(Arms, Space):
         self.friendly()
         H = w.holder; m = self.war[H[self.ea], H[self.eb]]; line = np.unique(self.ea[m]); self.fort[line] = 4; k = np.isin(self.ea, line) & (H[self.ea] == H[self.eb]); second = np.setdiff1d(self.eb[k], line); self.fort[second] = 3
         for c in range(1, C): self.muster(c, men[c], spend[c])
-        self.norm = np.bincount(self.u["owner"][:self.n], minlength=C) / np.maximum(self.people, 1); self.recount(); self.put_forces(); self.calibrate(); self.start_politics(); self.start_race(); self.start_space(); self.plan_storm(np.random.default_rng([seed, 2029]))
+        self.norm = np.bincount(self.u["owner"][:self.n], minlength=C) / np.maximum(self.people, 1); self.recount(); self.put_forces(); self.calibrate(); self.start_politics(); self.start_race(); self.start_space(); self.start_worlds(); self.plan_storm(np.random.default_rng([seed, 2029]))
     # ---- the players. Whatever is asked about "you" is about the seat self.at, and sit() changes it for a moment
     @property
     def me(self): return self.at.c
@@ -1684,6 +2015,7 @@ class Sim(Arms, Space):
         elif k == 17: self.storm_day()
         elif k == 21: self.study_day()
         elif k == 22: self.space_day()
+        elif k == 23: self.worlds_day()
         elif k == 18 and self.t // 24 % 5 == 4: self.politics()
     def battle(self, A, own, kind, loc, nxt, S, Rd, mv):
         u, w, n = self.u, self.w, w_n = self.u, self.w, self.w.n; back = u["back"][A]; top = np.zeros(n, np.int32); front = ~back; top[loc[front]] = own[front]; att = np.flatnonzero(mv & ~back); att = att[self.war[own[att], top[nxt[att]]]]; self.pressed[:] = False
@@ -2383,6 +2715,7 @@ class Sim(Arms, Space):
             for k, v in (("fire", .08), ("air", .06), ("sea", .04)): self.mods[k][c] += v * self.navi[c]
             h = self.house_of(c)
             if h: self.mods["study"][c] += .04 * min(5, self.works(h)); self.mods["like"][c] += (1 + (h["lead"] == c)) * (self.crew_of(h) > 0)
+            n, k = getattr(self, "farmod", {}).get(c, (0, 0)); self.mods["study"][c] += .02 * n; self.mods["like"][c] += k
     def finish_focus(self, c):
         i = self.now.pop(c)[0]; f = self.tree(c)["focus"].get(i)
         if not f: return
@@ -2497,7 +2830,8 @@ class Sim(Arms, Space):
                 elif verb == "fear": v *= .3 + mad
                 elif verb == "talks": q = next((q for q in self.wars if c in q["a"] + q["d"]), None); v *= .6 if q and self.t - q["start"] > 24 * 500 and self.t - q["moved"] > 24 * 60 else .02
                 elif verb == "data": v *= 1.2 if self.Fac[c] >= 12 else .08          # small countries rarely dare to
-                elif verb in ("pad", "ride"): v *= .6 if self.Fac[c] >= 25 else .03
+                elif verb == "know" and TECHS[n]["field"] == 5: v *= self.dreams_far(c)          # never for a small country, not only rarely: in the end it has nothing else left
+                elif verb in ("pad", "ride", "bond"): v *= .6 if self.Fac[c] >= 25 else .03
                 elif verb == "learn": v *= 1.2 if self.Dat[c] >= .5 else .5
                 elif verb in GROWS and self.power[c] < 1 and verb == "pow": v *= 3
                 elif verb == "gov": v *= 4. if not self.human[c] and self.support[c] < 45 and self.party[c, n] > self.ruler(c) else 0.
@@ -2819,6 +3153,7 @@ class Sim(Arms, Space):
             if kind == "atomstart": return bool(self.atomon[who]) and not self.war[me, who]
             if kind == "atomstop": return bool(self.atomon[me]) and not self.war[me, who]
             if kind in ("orbit", "orbitin"): h = self.house_of(who if kind == "orbit" else me); return bool(h) and h["lead"] == (who if kind == "orbit" else me) and not self.house_of(me if kind == "orbit" else who) and not self.war[me, who]
+            if kind == "colony": q = self.base_of(who); return bool(q) and q["c"] == me
             return kind in ("atomhit", "war", "lost", "vote", "uprising", "free", "follow", "storm", "shell")
         return [q for q in self.asks if ok(q)]
     # ---- saving
@@ -2831,7 +3166,7 @@ class Sim(Arms, Space):
         q = Seat(int(d["c"]), str(d["who"])[:16]); q.fallen = int(d["fallen"]); q.warned = set(d["warned"]); q.missions = [list(v) for v in d["missions"]]; q.sent = {a: v for a, v in d["sent"]}; q.upnext, q.forced, q.waits = d["next"], d["forced"], bool(d["waits"]); q.armies = self.unpack_armies(d["armies"]); return q
     def pack(self):
         k = self.units(None, None); r = lambda a, d=4: np.round(np.asarray(a, float), d).tolist(); u = {f: (r(self.u[f][k]) if self.F[f] is np.float32 else self.u[f][k].astype(int).tolist()) for f in self.F}; new = {int(a): j for j, a in enumerate(k)}
-        return dict(t=self.t, sea_sky=self.pack_arms(), space=self.pack_space(), S=r(self.S), quick=sorted(self.quick), storm=dict(self.storm), dark=r(self.dark), race=dict(brain=r(self.brain, 1), solo=r(self.solo, 1), gave=r(self.gave, 1), lone=np.flatnonzero(self.lone).tolist(), zeal=r(self.zeal, 2), moved={int(c): int(self.moved[c]) for c in np.flatnonzero(self.moved > 0)}, ahead=int(self.ahead), steps=self.steps.tolist(), past=self.past), money=r(self.money, 2), stock=r(self.stock, 2), pool=r(self.pool, 1), share=r(self.share), goal=r(self.goal), mix=r(self.mix, 1), service=self.service.tolist(), price=r(self.price), lost=r(self.lost, 0), other=r(self.other), aid=r(self.aid), numbers=self.numbers.tolist(), fort={int(p): float(self.fort[p]) for p in np.flatnonzero(self.fort)},
+        return dict(t=self.t, sea_sky=self.pack_arms(), space=self.pack_space(), worlds=self.pack_worlds(), S=r(self.S), quick=sorted(self.quick), storm=dict(self.storm), dark=r(self.dark), race=dict(brain=r(self.brain, 1), solo=r(self.solo, 1), gave=r(self.gave, 1), lone=np.flatnonzero(self.lone).tolist(), zeal=r(self.zeal, 2), moved={int(c): int(self.moved[c]) for c in np.flatnonzero(self.moved > 0)}, ahead=int(self.ahead), steps=self.steps.tolist(), past=self.past), money=r(self.money, 2), stock=r(self.stock, 2), pool=r(self.pool, 1), share=r(self.share), goal=r(self.goal), mix=r(self.mix, 1), service=self.service.tolist(), price=r(self.price), lost=r(self.lost, 0), other=r(self.other), aid=r(self.aid), numbers=self.numbers.tolist(), fort={int(p): float(self.fort[p]) for p in np.flatnonzero(self.fort)},
                     pact=[[int(a), int(b)] for a, b in zip(*np.nonzero(self.pact))], wars=[dict(q) for q in self.wars], blocs=[dict(q) for q in self.blocs], lord={int(c): [int(self.lord[c]), round(float(self.loyal[c]), 1), int(self.duty[c]), int(self.since[c])] for c in np.flatnonzero(self.lord)}, projects=[list(q) for q in self.projects], queue=[[int(v) for v in q] for q in self.queue], units=u, route={new[i]: [int(v) for v in v_] for i, v_ in self.route.items() if i in new}, news=self.news[-20:], fallen=self.fallen, warned=sorted(int(c) for c in self.warned),
                     people=r(self.people, 0), gdp=r(self.gdp), rel=squeeze(self.rel), old=squeeze(self.old), bond=squeeze(self.bond), mood=squeeze(self.mood), fear=r(self.fear, 1), temper=r(self.temper, 2), guard=[[int(a), int(b)] for a, b in zip(*np.nonzero(self.guard))], crises=[[int(v) for v in q] for q in self.crises], missions=[[int(v) for v in q] for q in self.missions],
                     pays=[list(q) for q in self.pays], asks=[dict(q) for q in self.asks], talk=self.talk, truce=[[*k, v] for k, v in self.truce.items() if v > self.t], cool=[[*k, int(v)] for k, v in self.cool.items() if v > self.t], sent=[[k, int(v)] for k, v in self.sent.items() if v > self.t], rest=self.rest.tolist(), focus=dict(done={int(c): " ".join(v) for c, v in self.done.items()}, now={int(c): list(q) for c, q in self.now.items()}, next=self.upnext, support=r(self.support, 1), spend=self.spend.tolist(), grief=r(self.grief, 0), cause=[[*k, v] for k, v in self.cause.items() if v > self.t], soft=[[*k, v] for k, v in self.soft.items() if v > self.t]), rule=dict(gov=self.gov.tolist(), party=r(self.party, 2), vote=self.vote.tolist(), unrest=r(self.unrest, 0), helped=self.helped, forced=self.forced, waits=self.waits, ads=self.ads, belief=round(self.belief, 4), paid=self.paid.tolist(), via=self.via.tolist(), trust=r(self.trust, 3)), armies=self.pack_armies(self.armies), who=self.at.who, seats=[self.pack_seat(q) for q in [*self.seats, *(self.away or {}).values()] if q is not self.at and q.c])
@@ -2876,6 +3211,9 @@ class Sim(Arms, Space):
         else: self.brain += np.bincount(self.cont, self.Dat * ~self.lone, 6) * self.t / 24; self.past = [self.sample()]; self.steps = np.searchsorted([a[0] for a in ABLE], grade(self.brain), "right")
         self.start_space("space" not in d)
         if "space" in d: self.unpack_space(d["space"]); A = np.array(d["S"], float); self.S[:, 7] = A[:, 7] if A.shape[1] > 7 else 0; self.look_up()
+        self.start_worlds("worlds" not in d)
+        if "worlds" in d: self.unpack_worlds(d["worlds"])
+        else: self.tech[[self.id[a] for a, t in KNOWS.items() if "landers" in t and self.exists[self.id[a]]], TECH["landers"]] = True          # games saved before 1.0.0
         self.placing(); [self.remod(c) for c in range(1, C)]; self.recount(); self.market(); self.made = np.zeros((C, 5)); self.lack = np.zeros((C, 5)); self.interest = np.zeros(C); self.ad_bill(); self.bill = self.tax - self.services - self.wages + self.trade + self.other - self.advert
 
 for k in ("asks", "papers", "missions", "talk", "sent", "news", "armies", "placed", "shared", "stamp", "owns", "upnext", "forced", "waits", "wary", "warned", "fallen"): setattr(Sim, k, property(lambda m, k=k: getattr(m.at, k), lambda m, v, k=k: setattr(m.at, k, v)))
@@ -3118,6 +3456,26 @@ def terms(m, keep, pay, alone, puppet):                    # what you want from 
 def sign(m): need(m.talk is not None); m.finish_talk()
 @order(whole(0, 1 << 31))
 def put_away(m, i): m.papers = [q for q in m.papers if q["i"] != i]
+@order(whole(ROBOT, LANDING + 1), whole(0, 2), whole(1, FARMANY))
+def send_far(m, kind, w, p): need(p < far(w).n); return m.send_far(m.me, kind, w, p)
+def a_base(m, v): need(type(v) is int); b = m.base_of(v); need(b is not None and b["c"] == m.me); return b
+@order(a_base, whole(0, 8))
+def build_far(m, b, j): return m.build_far(m.me, b, j)
+@order(a_base)
+def stop_far(m, b): need(b["make"]); m.money[m.me] += BASEPART[b["make"].pop()[0]]["price"] * HOMEMADE * .5
+@order(a_base, whole(0, 3))
+def care_far(m, b, v): b["treat"] = v
+@order(a_base, words_)
+def name_far(m, b, text):
+    text = " ".join(text.split())[:24]
+    if not text or any(q["name"].lower() == text.lower() for q in m.bases if q is not b): return "Another base has this name"
+    b["name"] = text
+@order(a_base)
+def free_far(m, b): need(b["pop"] >= 20); m.set_loose(b, True)
+@order(whole(0, 2))
+def gift_far(m, w): return m.gift_far(m.me, w)
+@order(whole(0, 2))
+def accept_far(m, w): return m.accept_far(m.me, w)
 @order(words_, whole(0, 1 << 16), yes_no)
 def answer(m, kind, who, yes):                             # your answer to a question
     q = next((q for q in m.asks if q["kind"] == kind and q["who"] == who), None)
@@ -3136,6 +3494,10 @@ def answer(m, kind, who, yes):                             # your answer to a qu
     elif kind == "atomstart" and yes: r = m.demand(me, who); return None if r else "They refuse. A war against them would now cost you less trust"
     elif kind == "atomstop": (m.atom_end(me, f"stops its nuclear programme, as {m.name(who)} demanded"), m.befriend(me, who, 6, 2)) if yes else (m.refuse(who, me), m.to(who, f"{m.name(me)} refuses to stop its nuclear programme", m.seat[me], False))
     elif kind in ("orbit", "orbitin"): a, b = (who, me) if kind == "orbit" else (me, who); h = m.house_of(a); need(h is not None and h["lead"] == a); return no("does not join your space station" if kind == "orbit" else "does not let you on board") if not yes else m.why_not_board(h, b) or m.board(h, b)
+    elif kind == "colony":
+        b = m.base_of(who); need(b is not None and b["c"] == me)
+        if yes: m.set_loose(b, True)
+        else: b["no"] += 1; b["mood"] = max(0., b["mood"] - 12); b["bond"] = max(0., b["bond"] - 6)
     elif kind == "nato" and yes: b = m.nato(); need(b is not None and me in b["who"]); m.go_away(me, b); m.friendly(); m.say(f"{m.name(me)} leaves NATO", m.seat[me], None)
     return None
 
@@ -3399,6 +3761,78 @@ class Painter:
         if len(raw) > self.uibuf.size: self.uibuf.orphan(len(raw) * 2)
         self.uibuf.write(raw); p = self.p["ui"]; self.bind(p, uAtlas=ui.tex(), uFlags=ui.flags, uPics=ui.pics, uBack=ui.back, uNews=ui.news); self.set(p, uView=(cam.w, cam.h)); v = ctx.vertex_array(p, [(self.uibuf, "2f 2f 4f", "pos", "uv", "col")]); v.render(moderngl.TRIANGLES, vertices=len(d)); v.release()
 
+# ---------------------------------------------------------------- the globes of the Moon and of Mars: nobody owns most of the land, so the ground itself shows. From near, small craters and dunes are worked out that no picture has
+FAR_FILL = FILL.replace("if (kind(p) == 1u) s +=", "if (p.b > 0u) s +=")
+FAR_GLOBE = GLOBE[:GLOBE.index("  uvec4 me = prov(id);")].replace("vec3(.30, .52, .86) * (exp(-up * 55.) * .62 + exp(-up * 14.) * .13)", "uAir.rgb * uAir.a * (exp(-up * 70.) * .62 + exp(-up * 18.) * .13)").replace("la ? paint(a, n, uMode, id) : col", "a.b > 0u ? paint(a, n, uMode, id) : col").replace("la ? 1. : 0.", "a.b > 0u ? 1. : 0.").replace("float km(float v)", """uniform vec4 uAir; uniform int uMars; uniform float uDim; uniform vec3 uBall; uniform sampler2D uBallPic;
+vec3 h3(vec3 p){ p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+float h1(vec3 p){ p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+vec4 pit(vec3 q, vec3 n, float often){                     // one crater in every small cube of space, cut open by the ground: which way it slopes, and how bright it is
+  vec3 c = floor(q), h = h3(c + 7.); if (fract(h.x * 17. + h.y * 5.) > often) return vec4(0); vec3 m = c + .5 + (h - .5) * .34; float r = mix(.12, .32, h.z * h.z), off = dot(m - q, n), r2 = r * r - off * off; if (r2 <= .0004) return vec4(0);
+  vec3 v = q - m + n * off; float d = length(v), x = d / sqrt(r2); if (x >= 1.) return vec4(0);
+  float young = fract(h.x * 31. + h.z * 11.); young = .22 + .78 * young; float turn = mix(.22, .10, young), s = mix(x * 1.3, -(1. - x) * 2.3, smoothstep(.76 - turn, .76 + turn, x)); return vec4(v / max(d, 1e-5) * s, x < .74 ? -.35 : (1. - x) * 1.2) * smoothstep(.0004, .008, r2) * young; }
+vec4 rough(vec3 q){                                        // soft noise with its slope
+  vec3 i = floor(q), f = q - i, u = f * f * (3. - 2. * f), du = 6. * f * (1. - f); float a = h1(i), b = h1(i + vec3(1, 0, 0)), c = h1(i + vec3(0, 1, 0)), d = h1(i + vec3(1, 1, 0)), e = h1(i + vec3(0, 0, 1)), g = h1(i + vec3(1, 0, 1)), h = h1(i + vec3(0, 1, 1)), k = h1(i + vec3(1));
+  float k1 = b - a, k2 = c - a, k3 = e - a, k4 = a - b - c + d, k5 = a - c - e + h, k6 = a - b - e + g, k7 = -a + b + c - d + e - g - h + k;
+  return vec4(du * (vec3(k1, k2, k3) + u.yzx * vec3(k4, k5, k6) + u.zxy * vec3(k6, k4, k5) + k7 * u.yzx * u.zxy), a + k1 * u.x + k2 * u.y + k3 * u.z + k4 * u.x * u.y + k5 * u.y * u.z + k6 * u.z * u.x + k7 * u.x * u.y * u.z); }
+float km(float v)""") + """
+  uvec4 me = prov(id); vec3 ground = textureGrad(uGround, uv, ux, uy).rgb, rel = textureGrad(uRelief, uv, ux, uy).rgb; float scale = uKm / 6371.;
+  vec2 tilt = rel.rg * 2. - 1.; float lum = dot(ground, vec3(.3, .55, .15)), glint = 0.; vec3 east = normalize(vec3(-n.y, n.x, 1e-6)), north = cross(n, east);
+  if (kmpp < 2.4){                                        // what the pictures are too coarse for
+    vec3 w = n * uKm, g = vec3(0); float S = uMars == 1 ? 13. : 9., old = uMars == 1 ? .30 : mix(.42, .9, smoothstep(.16, .40, lum)), a = 0.; mat3 T = mat3(1), turn = mat3(0., .80, .60, -.80, .36, -.48, -.60, -.48, .64);
+    for (int i = 0; i < 6; i++){ float see = smoothstep(4., 13., S / kmpp); if (see <= 0.) break;
+      vec4 p1 = pit(w / S + float(i) * 13.7, n, old), p2 = pit((w.yzx + w * .31) / S * 1.27 + float(i) * 5.1, normalize(n.yzx + n * .31), old); vec3 back = p2.zxy; g += (p1.xyz + back * .8) * see * (uMars == 1 ? .42 : .72); a += (p1.w + p2.w) * see * .10;
+      T = turn * T; vec3 tw = T * w; vec4 r = rough(tw / S * 2.6 + 3. * float(i)), r2 = rough(tw.zxy / S * 4.1 + 9. * float(i)); float steep = .75 + 2.2 * min(length(tilt), .6), fold = r2.w * 2. - 1.; g += ((r.xyz * (uMars == 1 ? .20 : .19) - r2.yzx * clamp(fold * 7., -1., 1.) * (uMars == 1 ? .17 : .045) * see) * T) * see * steep; a += ((r.w - .5) * .22 - (abs(fold) - .4) * (uMars == 1 ? .09 : .03)) * see * steep; S *= .46; }
+    if (uMars == 1){                                      // long dunes, where the ground is dark and flat
+      vec4 z = rough(w / 60.); float sand = smoothstep(.5, .72, z.w) * smoothstep(1.6, .35, kmpp) * (1. - smoothstep(.25, .6, length(tilt))); float ph = dot(w, normalize(vec3(.5, .8, .33))) * 3.1 + 7. * rough(w / 7.).w + 2.2 * rough(w / 2.1).w; g += east * cos(ph) * .34 * sand; a -= sand * .05 * (1. - sin(ph)); }
+    float near_ = smoothstep(2.4, .7, kmpp), light = dot(textureLod(uGround, uv, 6.).rgb, vec3(.3, .55, .15)); ground *= mix(1., (uMars == 1 ? .40 : .42) / max(light, .08), near_ * .75); tilt *= 1. - near_ * (uMars == 1 ? .42 : .30);          // the eye gets used to a bright place
+    g -= n * dot(g, n); tilt -= vec2(dot(g, east), dot(g, north)); glint = a; ground *= 1. + a; }
+  vec3 bump = normalize(vec3(tilt, sqrt(max(1. - dot(tilt, tilt), .06)))); float shade = dot(bump, normalize(vec3(-.62, .62, .9))) / .717;
+  vec3 bare = ground * (uMars == 1 ? vec3(1.16, 1.10, 1.06) : vec3(1.24, 1.23, 1.21)) * mix(.34, 1.62, clamp(shade * .5, 0., 1.));
+  float inside = mix(toOwner, 300., step(299., toOwner)), glow = 1. - smoothstep(0., clamp(26. * kmpp, 10. * scale, 170. * scale), inside), body = .52 + lum * 1.25;
+  bare = bare / (1. + max(vec3(0), bare - .55) * .62); vec3 land = mix(bare, col * body * mix(.55, 1.45, clamp(shade * .5, 0., 1.)), mix(.46, .10, uDim > .9 ? smoothstep(2.8, .7, kmpp) : 0.) + .44 * glow), c = mix(bare * uDim, land, landy);
+  if (uHover > 0u && id == uHover) c = mix(c, vec3(1), .10);
+  vec3 ink = vec3(.045, .04, .045), pale = vec3(.93, .91, .86); lC *= step(toOwner, 299.);
+  c = mix(c, landy > .5 ? ink : pale, lP * .8); c = mix(c, landy > .5 ? ink : pale, lS * .62); c = mix(c, ink, lC); c = mix(c, vec3(1., .97, .88), ring);
+  float day = smoothstep(-.12, .22, dot(n, uSun)), dark = (1. - day) * uNight; c *= mix(vec3(1), vec3(.17, .20, .29), dark);
+  float face = clamp(-dot(n, d), 0., 1.); c = mix(c, uAir.rgb * mix(.25, 1., day), pow(1. - face, 3.5) * .55 * uAir.a);
+  o = vec4(mix(sky, c, cover), cover); }"""
+BALL_F = """#version 330
+uniform sampler2D uPic; uniform vec2 uView; uniform vec3 uAt, uSun; uniform mat3 uTurn; uniform vec4 uAir; uniform float uLight; in vec2 at; out vec4 o;
+void main(){                                              // a small globe: a round picture of a whole world, anywhere on the screen
+  vec2 q = (at * uView - uAt.xy) / uAt.z; float r = length(q), e = 1. / uAt.z; if (r > 1.35) discard; float in_ = 1. - smoothstep(1. - e, 1. + e, r); vec3 n = vec3(q, sqrt(max(0., 1. - r * r))) / max(1., r); float day = smoothstep(-.1, .45, dot(n, uSun)); vec3 g = uTurn * n;
+  vec2 uv = vec2(atan(g.y, g.x) / 6.2831853 + .5, .5 - asin(clamp(g.z, -1., 1.)) / 3.14159265); float lod = max(0., log2(float(textureSize(uPic, 0).x) / 6.2831853 * e / max(.35, sqrt(max(0., 1. - r * r)))));
+  vec3 c = textureLod(uPic, uv, lod).rgb * uLight * (.10 + 1.1 * day); c = mix(c, uAir.rgb, pow(1. - n.z, 2.5) * uAir.a * (.2 + .8 * day)); float halo = exp(-max(r - 1., 0.) * 16.) * .42 * uAir.a * (.15 + .85 * smoothstep(-.6, .5, dot(vec3(q, 0.) / max(r, .01), uSun)));
+  o = vec4(mix(uAir.rgb * halo, c, in_), max(in_, halo)); }"""
+AIR = (0., 0., 0., 0.), (.88, .60, .42, .75), (.36, .58, .92, 1.)          # the Moon has none, that of Mars is thin and full of dust, and ours is blue
+class FarPainter(Painter):
+    """Draws the Moon or Mars. Shares its programs, its stars and its sky with the painter of the Earth."""
+    def __init__(self, main, world, mars, raw):
+        ctx = self.ctx = main.ctx; self.w, self.mars, self.heaven, self.stars, self.mode, self.done, self.names = world, mars, main.heaven, main.stars, 0, None, None; W, H = world.W, world.H; P = lambda f: ctx.program(vertex_shader=QUAD, fragment_shader=f); own = getattr(main, "farprograms", None)
+        if not own: own = main.farprograms = dict(fill=P(FAR_FILL), globe=P(FAR_GLOBE))
+        self.p = {**main.p, **own}; self.quad = {k: ctx.vertex_array(self.p[k], []) for k in ("edges", "flood", "pack", "fill", "globe")}; n = (moderngl.NEAREST, moderngl.NEAREST)
+        self.map = ctx.texture((W, H), 1, world.map, dtype="u2", alignment=1); self.map.filter = n; self.prov = ctx.texture((256, (world.n + 255) // 256), 4, dtype="u2", alignment=1); self.prov.filter = n; self.color = ctx.texture((512, 1), 4, bytes(2048)); self.color.filter = n; self.dry = ctx.texture((1, 1), 1, bytes(1))
+        self.edge = [ctx.texture((W // 2, H // 2), 1) for _ in range(3)]; self.fill = ctx.texture((W // 2, H // 2), 4); self.fillbuf = ctx.framebuffer([self.fill]); self.pics = {}
+        for k, (size, data) in raw.items(): t = self.pics[k] = ctx.texture(size, 3, data, alignment=1); self.smooth(t)
+        self.fresh = True
+    def paint_land(self, holder, colors):                  # who owns what, or what lies where
+        w = self.w; w.holder = holder.astype(np.int32); w.owner = w.holder; w.version += 1; c = np.zeros((512, 4), np.uint8); [c.__setitem__((i, slice(0, 3)), v) for i, v in colors.items()]; self.color.write(c.tobytes()); self.redraw(self.fresh); self.fresh = False
+    def draw(self, target, cam, sun, hover=0, pick=0, names=True, night=True, dim=1.):
+        ctx = self.ctx; m = tuple(cam.matrix.T.astype("f4").ravel()); target.use(); ctx.viewport = (0, 0, cam.w, cam.h); ctx.clear(.006, .007, .010); ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE); ctx.enable(moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE); ctx.blend_func = moderngl.ONE, moderngl.ONE; p = self.p["stars"]; self.set(p, uM=m); self.stars.render(moderngl.POINTS)
+        self.behind and self.behind(); target.use(); ctx.viewport = (0, 0, cam.w, cam.h); ctx.enable(moderngl.BLEND); ctx.blend_func = moderngl.ONE, moderngl.ONE_MINUS_SRC_ALPHA; p = self.p["globe"]; t = self.pics; far_ = ease(.25, 1.6, cam.height)
+        self.bind(p, uMap=self.map, uProv=self.prov, uColor=self.color, uFill=self.fill, uEdge0=self.edge[0], uEdge1=self.edge[1], uEdge2=self.edge[2], uGround=t["ground"], uRelief=t["relief"], uWater=self.dry)
+        self.set(p, uSize=(self.w.W, self.w.H), uEye=tuple(cam.eye), uF=tuple(cam.f), uU=tuple(cam.u), uR=tuple(cam.r), uSun=tuple(sun), uView=(cam.w, cam.h), uTan=math.tan(FOV / 2), uC=float(cam.eye @ cam.eye - 1), uPx=2 * math.tan(FOV / 2) / cam.h, uKm=self.w.radius, uNight=(.5 + .45 * far_) if night else 0., uMode=0, uHover=hover, uPick=pick, uAir=AIR[self.mars], uMars=self.mars, uDim=dim); self.quad["globe"].render(vertices=3)
+        if self.names and names:
+            ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA; p = self.p["name"]; self.bind(p, uAtlas=self.atlas)
+            for v in self.names: self.set(p, uM=m, uEye=tuple(cam.eye), uFocal=cam.h / 2 / math.tan(FOV / 2), uShow=1.); v.render(moderngl.TRIANGLES)
+    behind = None
+class Balls:                                               # small globes on the screen
+    def __init__(self, ctx, earth):
+        self.ctx = ctx; self.p = ctx.program(vertex_shader=QUAD, fragment_shader=BALL_F); self.v = ctx.vertex_array(self.p, []); self.pic = []
+        for k in FAR: s = pygame.image.load(os.path.join(DATA, k + "_small.jpg")); t = ctx.texture(s.get_size(), 3, pygame.image.tobytes(s, "RGB"), alignment=1); t.build_mipmaps(); t.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR); t.repeat_x, t.repeat_y = True, False; self.pic.append(t)
+        s = pygame.image.load(os.path.join(DATA, "earth_small.jpg")); t = ctx.texture(s.get_size(), 3, pygame.image.tobytes(s, "RGB"), alignment=1); t.build_mipmaps(); t.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR); t.repeat_x, t.repeat_y = True, False; self.pic.append(t)
+    def draw(self, target, size, kind, x, y, r, lat, lon, sun, light=1.):          # kind: 0 the Moon, 1 Mars, 2 the Earth; the middle on the screen, and which place looks at you; sun: right, up, towards you
+        ctx = self.ctx; z = unit(lat, lon); a = math.radians(lon); e = np.array((-math.sin(a), math.cos(a), 0.)); n = np.cross(z, e); p = self.p; target.use(); ctx.viewport = (0, 0, *size); R = math.ceil(r * 1.4) + 2; target.scissor = (int(x) - R, int(size[1] - y) - R, 2 * R, 2 * R); ctx.disable(moderngl.DEPTH_TEST); ctx.enable(moderngl.BLEND); ctx.blend_func = moderngl.ONE, moderngl.ONE_MINUS_SRC_ALPHA; self.pic[kind].use(0)
+        s = np.asarray(sun, float); s = s / max(1e-9, np.linalg.norm(s)); p["uPic"].value = 0; p["uView"].value = size; p["uAt"].value = (x, size[1] - y, r); p["uSun"].value = tuple(s); p["uTurn"].value = (*e, *n, *z); p["uAir"].value = AIR[kind]; p["uLight"].value = light * (1.45, 1.35, 1.15)[kind]; self.v.render(vertices=3); target.scissor = None
 # ---------------------------------------------------------------- things that fly: small models made of triangles, drawn on their own sheet with depth and laid over the globe
 HIDDEN = """uniform vec3 uEye; bool hidden(vec3 p){ vec3 d = p - uEye; float l = length(d); d /= l; float b = dot(uEye, d), q = b * b - dot(uEye, uEye) + .9994; return q > 0. && b < 0. && -b - sqrt(q) < l - .0005; }          // behind the planet?
 float light(vec3 p, vec3 sun){ float s = dot(p, sun); return s > 0. ? 1. : smoothstep(.985, 1.015, length(p - sun * s)); }          // in the shadow of the planet?
@@ -3410,7 +3844,7 @@ MODEL_F = """#version 330
 in vec3 p, n; in vec4 k; flat in vec4 kt; out vec4 o; uniform vec3 uSun, uR, uU; """ + HIDDEN + """
 void main(){
   if (hidden(p)) discard; vec3 N = normalize(n), V = normalize(uEye - p), up = normalize(p); if (dot(N, V) < 0.) N = -N; float sh = light(p, uSun), day = smoothstep(-.25, .3, dot(up, uSun));
-  if (kt.a < 0.){ float s = max(dot(N, normalize(V * .7 + uU * .65 - uR * .6)), 0.); o = vec4(mix(k.rgb * (.34 + .8 * s), k.rgb * 1.25, k.a), 1.); return; }          // standing on the map: lit from the upper left, like the map itself
+  if (kt.a < 0.){ float s = max(dot(N, normalize(V * .7 + uU * .65 - uR * .6)), 0.); o = vec4(mix(k.rgb * (.34 + .8 * s) * -kt.a, k.rgb * 1.25, k.a), 1.); return; }          // standing on the map: lit from the upper left, like the map itself
   float d = max(dot(N, uSun), 0.) * sh, e = max(-dot(N, up), 0.) * day, g = pow(max(dot(N, normalize(V + uSun)), 0.), 60.) * sh; vec3 a = mix(k.rgb, kt.rgb, kt.a);
   vec3 c = a * (.17 + .16 * day + .13 * max(dot(N, V), 0.) + 1. * d) + a * vec3(.35, .55, .9) * e * .5 + vec3(1., .96, .88) * g * .45; o = vec4(mix(c, k.rgb * 1.25, k.a), 1.); }"""
 PUFF_V = """#version 330
@@ -3492,6 +3926,49 @@ def pad_model():                                           # a launch site: the 
     m = Mesh(); M = Mesh; m.box((-.1, 0, -.05), (1.7, 1.3, .1), M.STONE).box((0, 0, .015), (.8, .8, .03), M.DARK); T = [(-.62 + a, b, 0) for a, b in ((0, -.12), (.24, -.12), (.24, .12), (0, .12))]; [m.box((x, y, .95), (.035, .035, 1.9), M.RED) for x, y, _ in T]
     for i in range(8): z = .06 + i * .235; [m.rod([(*a[:2], z), (*b[:2], z + .235)], .011, M.RED, 4) for a, b in zip(T, T[1:] + T[:1])]; m.box((-.5, 0, z), (.26, .26, .02), M.RED)
     [m.box((-.28, 0, z), (.3, .05, .05), M.FRAME) for z in (.7, 1.25)]; m.rod([(-.5, 0, 1.9), (-.5, 0, 2.2)], .014, M.FRAME); m.ball((-.5, 0, 2.2), .03, M.RED, 1., 8); m.box((.5, .42, .11), (.42, .3, .22), M.WHITE).box((.5, .42, .235), (.46, .34, .03), M.NAVY).pipe((.52, -.4, 0), (.52, -.4, .3), .13, .13, M.COAT, 14); return m
+# ---- what people build on the Moon and on Mars. Everything stands on z = 0
+GROUNDS = ((.52, .52, .53), (.62, .40, .27))               # houses are covered with the dust of the place, against the cold and the rays
+def half(m, c, r, h, col, glow=0., n=18, top=1.):          # a dome; top below 1 leaves it open at the top
+    c = np.asarray(c, float); la, lo = np.linspace(0, np.pi / 2 * top, 6), np.linspace(0, 2 * np.pi, n + 1); S = np.stack([np.cos(la)[:, None] * np.cos(lo), np.cos(la)[:, None] * np.sin(lo), np.repeat(np.sin(la)[:, None], n + 1, 1)], 2); a, b, d, e = S[:-1, :-1], S[:-1, 1:], S[1:, 1:], S[1:, :-1]; N = np.stack([a, b, d, a, d, e], 2).reshape(-1, 3); m.add(c + N * (r, r, h), N / (r, r, h) / np.linalg.norm(N / (r, r, h), axis=1)[:, None], col, glow)
+def tunnel(m, a, b, r, col, glow=0., n=10):                # half a pipe on the ground
+    a, b = np.asarray(a, float), np.asarray(b, float); w = b - a; l = np.linalg.norm(w); w = w / l; u = np.array((-w[1], w[0], 0.)); t = np.linspace(0, np.pi, n + 1); R = np.cos(t)[:, None] * u + np.sin(t)[:, None] * np.array((0., 0., 1.)); A, B = a + R * r, b + R * r; m.add(np.stack([A[:-1], A[1:], B[1:], A[:-1], B[1:], B[:-1]], 1), np.stack([R[:-1], R[1:], R[1:], R[:-1], R[1:], R[:-1]], 1), col, glow); [m.add(np.stack([C[:-1], C[1:], np.broadcast_to(c, (n, 3))], 1), np.broadcast_to(w * s, (n * 3, 3)), col, glow) for C, c, s in ((A, a, -1), (B, b, 1))]
+def module(m, j, x, y, world, turn=0.):                    # one part of a base, about one unit wide
+    M, g = Mesh, GROUNDS[world]; o = np.array((x, y, 0.)); dark = tuple(v * .72 for v in g)
+    if j == HUT:
+        half(m, o, .44, .36, g); half(m, o + (0, 0, .30), .15, .10, M.GLASS, .35); m.pipe(o + (0, -.40, .13), o + (0, -.56, .13), .13, .13, M.WHITE, 14); m.quad(o + (-.07, -.565, .02), o + (.07, -.565, .02), o + (.07, -.565, .2), o + (-.07, -.565, .2), M.LAMP, .9)
+        for a in (-2.5, -.65): e = np.array((math.cos(a), math.sin(a), 0.)); m.ball(o + e * .405 + (0, 0, .14), .045, M.LAMP, .95, 8)
+        half(m, o, .53, .05, dark)
+    elif j == SUNFIELD:
+        for i in range(3): q = o + (-.44, -.34 + i * .30, .05); m.solar(q, (.88, 0, 0), (0, .20, .17), 6, 2); m.rod([q + (.12, .18, -.05), q + (.12, .18, .14)], .012, M.FRAME, 5); m.rod([q + (.76, .18, -.05), q + (.76, .18, .14)], .012, M.FRAME, 5)
+    elif j == PILE:
+        m.pipe(o, o + (0, 0, .42), .15, .15, M.WHITE, 18).pipe(o + (0, 0, .42), o + (0, 0, .52), .15, .06, M.COAT, 18).pipe(o + (0, 0, .28), o + (0, 0, .33), .155, .155, M.ORANGE, 18); m.box(o + (0, 0, .03), (.44, .44, .06), M.STONE)
+        for a in range(4): e = np.array((math.cos(a * np.pi / 2 + .5), math.sin(a * np.pi / 2 + .5), 0.)); m.quad(o + e * .17 + (0, 0, .08), o + e * .48 + (0, 0, .08), o + e * .48 + (0, 0, .40), o + e * .17 + (0, 0, .40), M.COAT)
+        m.ball(o + (0, 0, .54), .03, M.RED, 1., 8)
+    elif j == ICEPIT:
+        T = [o + (.26 * math.cos(a), .26 * math.sin(a), 0) for a in (.5, 2.6, 4.7)]; [m.rod([t, o + (0, 0, .82)], .018, M.ORANGE, 5) for t in T]; m.rod([o + (0, 0, .02), o + (0, 0, .78)], .03, M.FRAME, 8); m.pipe(o + (0, 0, .34), o + (0, 0, .50), .07, .07, M.DARK, 10); half(m, o, .2, .07, (.72, .82, .92)); m.pipe(o + (.32, .12, .11), o + (.32, .44, .11), .1, .1, (.62, .78, .92), 14).ball(o + (0, 0, .84), .025, M.RED, 1., 6)
+    elif j == AIRPLANT:
+        for i in range(3): m.pipe(o + (-.3 + i * .27, -.28, .15), o + (-.3 + i * .27, .22, .15), .115, .115, M.WHITE, 14); m.ball(o + (-.3 + i * .27, -.28, .15), .115, M.WHITE, 0., 10); m.pipe(o + (-.3 + i * .27, -.05, .15), o + (-.3 + i * .27, .01, .15), .12, .12, M.NAVY, 14)
+        m.box(o + (0, .36, .13), (.7, .2, .26), M.COAT).rod([o + (.28, .36, .26), o + (.28, .36, .52)], .03, M.FRAME, 8)
+    elif j == GLASSHOUSE:
+        for s in (-.2, .2):
+            tunnel(m, o + (s, -.4, 0), o + (s, .4, 0), .17, (.30, .58, .40), .28); [m.rod([o + (s + .175 * math.cos(t), y_, .175 * math.sin(t)) for t in np.linspace(0, np.pi, 8)], .010, M.WHITE, 4) for y_ in np.linspace(-.4, .4, 6)]
+        m.box(o + (0, -.44, .08), (.56, .1, .16), M.WHITE)
+    elif j == OREPIT:
+        half(m, o + (.24, .18, 0), .24, .2, dark, n=12); half(m, o + (.02, .32, 0), .16, .12, dark, n=12); m.box(o + (-.2, -.16, .14), (.34, .24, .16), M.ORANGE).box(o + (-.26, -.16, .28), (.16, .2, .14), M.DARK).rod([o + (-.04, -.16, .2), o + (.14, -.1, .42), o + (.3, .02, .24)], .025, M.ORANGE, 6); [m.pipe(o + (-.32 + i * .24, -.31, .05), o + (-.32 + i * .24, -.01, .05), .055, .055, M.DARK, 10) for i in range(2)]; m.box(o + (.34, .04, .2), (.12, .12, .08), M.FRAME)
+    else:
+        m.pipe(o + (-.36, 0, .18), o + (.36, 0, .18), .17, .17, M.WHITE, 18).box(o + (0, 0, .03), (.5, .3, .06), M.STONE); [m.pipe(o + (a, 0, .18), o + (a + .04, 0, .18), .176, .176, M.NAVY, 18) for a in (-.24, .2)]; [m.ball(o + (a, -.155, .22), .035, M.LAMP, .95, 8) for a in (-.1, .02, .14)]; m.rod([o + (.1, 0, .34), o + (.1, 0, .46)], .02, M.FRAME, 6); d = o + (.1, 0, .5); m.pipe(d, d + (-.06, -.08, .08), .03, .17, M.COAT, 14, ends=False)
+def places_up(n):                                          # where the parts of a base stand: from the middle outwards, with streets in between
+    P = [(x * 1.18 + (y % 2) * .59, y * 1.0) for y in range(-5, 6) for x in range(-5, 6)]; return sorted(P, key=lambda p: math.hypot(p[0], p[1] * 1.25) + .001 * p[0])[1:n + 1]
+def hub_model(m): M = Mesh; m.pipe((0, 0, 0), (0, 0, .30), .26, .26, M.WHITE, 20); half(m, (0, 0, .30), .26, .16, M.COAT, n=20); m.pipe((0, 0, .2), (0, 0, .25), .265, .265, M.ORANGE, 20).rod([(0, 0, .44), (0, 0, .95)], .014, M.FRAME, 5); m.ball((0, 0, .95), .03, M.RED, 1., 8)
+def rover_model():
+    m = Mesh(); M = Mesh; m.box((0, 0, .34), (.8, .5, .14), M.WHITE).box((-.05, 0, .42), (.6, .4, .03), M.FOIL); [m.pipe((x, s * .30, .15), (x, s * .42, .15), .15, .15, M.DARK, 14) for x in (-.38, 0, .38) for s in (-1, 1)]; [m.rod([(-.38, s * .3, .16), (-.1, s * .28, .32), (.38, s * .3, .16)], .025, M.FRAME, 5) for s in (-1, 1)]; m.rod([(.28, .1, .4), (.28, .1, .86)], .025, M.FRAME, 6).box((.30, .1, .90), (.12, .26, .10), M.WHITE); [m.ball((.365, .1 + s * .07, .90), .032, M.GLASS, .4, 8) for s in (-1, 1)]; m.solar((-.62, -.26, .46), (.42, 0, .10), (0, .52, 0), 3, 3).rod([(.4, -.14, .32), (.62, -.2, .42), (.78, -.14, .22)], .022, M.COAT, 6); return m
+def lander_model(crew):                                    # comes down on its own flame; larger with people in it
+    m = Mesh(); M = Mesh
+    for i in range(4): a = np.pi / 4 + i * np.pi / 2; c, s = math.cos(a), math.sin(a); m.rod([(c * .3, s * .3, .55), (c * .62, s * .62, .05)], .03, M.FRAME, 6).rod([(c * .3, s * .3, .32), (c * .55, s * .55, .14)], .02, M.FRAME, 5).pipe((c * .62, s * .62, 0), (c * .62, s * .62, .05), .11, .06, M.COAT, 10)
+    m.pipe((0, 0, .3), (0, 0, .62), .36, .36, M.FOIL, 8).pipe((0, 0, .14), (0, 0, .3), .15, .07, M.DARK, 14)
+    if crew: m.pipe((0, 0, .62), (0, 0, 1.25), .34, .30, M.WHITE, 20).pipe((0, 0, 1.25), (0, 0, 1.5), .30, .1, M.COAT, 20); [m.ball((.31 * math.cos(a), .31 * math.sin(a), 1.0), .05, M.LAMP, .9, 8) for a in (-2.2, -1.57, -.94)]
+    else: m.box((0, 0, .74), (.4, .4, .24), M.WHITE).solar((-.3, -.2, .88), (.6, 0, 0), (0, .4, 0), 3, 2)
+    return m
 class Heaven:                                              # the sheet for all of it
     def __init__(self, ctx):
         self.ctx = ctx; P = lambda v, f: ctx.program(vertex_shader=v, fragment_shader=f); self.p = dict(model=P(MODEL_V, MODEL_F), puff=P(PUFF_V, PUFF_F), wire=P(WIRE_V, WIRE_F), over=P(QUAD, OVER_F)); self.over = ctx.vertex_array(self.p["over"], []); self.box = ctx.buffer(reserve=1 << 18, dynamic=True); self.mesh, self.size, self.todo, self.puffs, self.wires = {}, None, [], [], []
@@ -3526,9 +4003,10 @@ class Window:                                              # the eye next to a s
 
 # ---------------------------------------------------------------- the eye above the planet; north is always up
 class Camera:
+    least, most = NEAREST, FARTHEST
     def __init__(self, w, h, lat=47, lon=14, height=2.4): self.w, self.h, self.lat, self.lon, self.height = w, h, lat, lon, height; self.update()
     def update(self):
-        self.lat = max(-86, min(86, self.lat)); self.lon = wrap(self.lon); self.height = max(NEAREST, min(FARTHEST, self.height))
+        self.lat = max(-86, min(86, self.lat)); self.lon = wrap(self.lon); self.height = max(self.least, min(self.most, self.height))
         n = unit(self.lat, self.lon); lo = math.radians(self.lon); east = np.array([-math.sin(lo), math.cos(lo), 0.]); north = np.cross(n, east); a = math.radians(36) * (1 - ease(.05, .5, self.height))
         self.eye = n + (n * math.cos(a) - north * math.sin(a)) * self.height; self.f = -(n * math.cos(a) - north * math.sin(a)); self.r = east; self.u = np.cross(self.r, self.f)
         near, far = self.height * .1, self.height + 3; t = math.tan(FOV / 2); V = np.eye(4); V[0, :3], V[1, :3], V[2, :3] = self.r, self.u, -self.f; V[:3, 3] = -V[:3, :3] @ self.eye
@@ -3546,10 +4024,10 @@ class Camera:
 
 # ---------------------------------------------------------------- lettering lying on the globe
 class Lettering:
-    SIZE = 104
+    SIZE, need = 104, None
     def __init__(self, ctx, world):
         self.w = world; fonts = [pygame.font.Font(os.path.join(DATA, "fonts", f), self.SIZE) for f in ("AlegreyaSC-Bold.ttf", "Alegreya-Italic.ttf")]; self.glyphs = {}; S = 2048; sheet = np.zeros((S, S), np.uint8); x = y = 8; row = 0
-        need = [sorted(set("".join(c["name"].upper() for c in world.countries)) - {" "}), sorted(set("".join(world.seas)) - {" "})]
+        need = self.need or [sorted(set("".join(c["name"].upper() for c in world.countries)) - {" "}), sorted(set("".join(world.seas)) - {" "})]
         for f, (font, chars) in enumerate(zip(fonts, need)):
             for ch in chars:
                 s = font.render(ch, True, (255, 255, 255)); a = pygame.surfarray.array_alpha(s).T; ys, xs = np.nonzero(a); a = a[ys.min():ys.max()+1, xs.min():xs.max()+1]; h, w = a.shape
@@ -3653,6 +4131,20 @@ class Lettering:
                 m = unit(la, lo); bend = -math.tan(math.radians(la)) / 2 * -1
                 curve = self.along(np.zeros(2), np.array([1., 0.]), np.array([0., 1.]), (bend, 0., 0.), 1., 0.)
                 boxes, _ = self.letters(name, 1, size, L * .7); out.append(self.emit(m, boxes, curve, (.70, .80, .87, .62), (size, 10., 95.), 1))
+        return np.concatenate(out)
+
+class FarLettering(Lettering):                             # the names of the regions, lying on the ground
+    def __init__(self, ctx, world): self.need = [[], sorted(set("".join(q[0] for q in world.states)) - {" "})]; super().__init__(ctx, world)
+    def regions(self, col):
+        w = self.w; out = []
+        for s in range(1, len(w.states)):
+            p = np.flatnonzero(w.state == s); got = self.spot(p, 50)
+            if got is None: continue
+            m, v, wt, _ = got; name = w.states[s][0]; q = self.flat(m, v); mid = np.average(q, axis=0, weights=wt); best = np.argmin(np.hypot(*(q - mid).T)); m = self.ball(m, q[best]); la, lo = latlon(m); row = np.abs(q[:, 1] - q[best, 1]) < np.ptp(q[:, 1]) / 14 + 1e-4; L = np.ptp(q[row, 0]) * .86; size = min(np.ptp(q[:, 1]) * .16, .030)
+            for _ in range(24):
+                if self.letters(name, 1, size, 0)[1] <= L: break
+                size *= .88
+            curve = self.along(np.zeros(2), np.array([1., 0.]), np.array([0., 1.]), (math.tan(math.radians(max(-60, min(60, la)))) / 2, 0., 0.), 1., 0.); boxes, _ = self.letters(name, 1, size, L * .62); out.append(self.emit(m, boxes, curve, col, (size, 11., 80.), 1))
         return np.concatenate(out)
 
 # ---------------------------------------------------------------- flat interface: words and boxes, one drawing call
@@ -3777,7 +4269,7 @@ class Sheet:
     def picture(self, name, h): y, w = self.y0, self.W; self.ops.append(lambda: self.ui.picture(name, self.x, y, w, h * self.k)); self.y = y + (h + 12) * self.k
     def news(self, name, *tags):                           # a wide picture of what has happened, with the flags of the countries it is about
         k, x, y = self.k, self.l, self.y0 + 176 * self.k; self.picture("!" + name, 190)
-        for i, t in enumerate(tags): self.ops.append(lambda x=x + i * 64 * k, t=t: (self.ui.box(x - 2 * k, y - 30 * k, 58 * k, 38 * k, PANEL), self.ui.flag(t, x, y - 28 * k, 54 * k, 34 * k)))
+        for i, t in enumerate(tags): self.ops.append(lambda x=x + i * 64 * k, t=t: (self.ui.box(x - 2 * k, y - 30 * k, 58 * k, 38 * k, PANEL), self.ui.flag(t, x, y - 28 * k, 54 * k, 34 * k) if isinstance(t, str) else self.g.far_flag(t, x, y - 28 * k, 54 * k, 34 * k)))
     def title(self, s, tag=None, col=None):
         k = self.k; x = self.l
         if col: self.ops.append(lambda x=x, y=self.y: self.ui.box(x, y + 2 * k, 7 * k, 26 * k, col)); x += 18 * k
@@ -3792,6 +4284,10 @@ class Sheet:
         for t in self.g.fold(str(b), 17, self.r - self.l - cut * self.k): self.put(t, self.l + cut * self.k, self.y, 17, col); self.y += 24 * self.k
     def sum(self, a, b, col=INK, bold=False): self.put(a, self.l, self.y, 17, INK if bold else DIM, bold); self.put(b, self.r, self.y, 17, col, bold, 1); self.y += 24 * self.k
     def bar(self, a, f, col): k = self.k; y = self.y; x = self.l + 118 * k; w = self.r - x - 48 * k; self.put(a, self.l, y, 17, DIM); self.ops.append(lambda: (self.ui.box(x, y + 8 * k, w, 7 * k, LINE), self.ui.box(x, y + 8 * k, w * max(0, min(1, f)), 7 * k, col))); self.put(f"{f:.0%}", self.r, y, 17, INK, side=1); self.y += 24 * k
+    def share(self, a, have, want, col):                   # how much there is of what is needed
+        k = self.k; y = self.y; x = self.l + 64 * k; w = self.r - x - 82 * k; f = max(0., min(1., have / max(want, 1e-9))); self.put(a, self.l, y, 17, DIM); self.ops.append(lambda: (self.ui.box(x, y + 8 * k, w, 7 * k, LINE), self.ui.box(x, y + 8 * k, w * f, 7 * k, col))); self.put(f"{have:.0f} of {want:.0f}", self.r, y, 17, INK, side=1); self.y += 24 * k
+    def level(self, a, n, col):                            # none, a little, good or plenty
+        k = self.k; y = self.y; self.put(a, self.l, y, 17, DIM); self.ops.append(lambda: [self.ui.box(self.l + (118 + 30 * i) * k, y + 8 * k, 26 * k, 7 * k, col if i < n else LINE) for i in range(3)]); self.put(STRONG[n], self.l + 222 * k, y, 17, INK if n else DIM); self.y += 24 * k
     def small(self, s, x, y, w, act, on=False, h=28):       # a small button anywhere
         k = self.k
         def draw():
@@ -4010,7 +4506,7 @@ class Host:
     def head(self): t = self.g.clock; return dict(t=int(self.m.t), p=round(t.part, 3), s=t.speed, stop=bool(t.paused), wait=self.wait)
     def words(self, all_=False, daily=True):               # the parts of the world that are not tables
         m = self.m; d = dict(n=m.n, cap=len(m.u["owner"]), ahead=int(m.ahead), seats=[[int(q.c), q.who] for q in m.seats if q.c], battles=[[int(p), *map(int, b[:2]), round(b[2], 1), round(b[3], 1), *map(int, b[4:])] for p, b in m.battles.items()], crises=[[int(v) for v in q] for q in m.crises], blocs=[{k: v for k, v in b.items()} for b in m.blocs], quick=sorted(int(c) for c in m.quick), wars=[[q["a"], q["d"], q["start"]] for q in m.wars], storm=m.storm, clashes=m.clashes, strikes=m.strikes, blasts=m.blasts, nukes=m.nukes, loose=sorted(int(c) for c in m.loose), rising=m.rising, homes=m.homes, gaze={int(c): v for c, v in m.gaze.items() if v})
-        if daily: d.update(junk=round(m.junk, 1))
+        if daily: d.update(junk=round(m.junk, 1), far=m.pack_worlds(False))
         if daily: d.update(now={int(c): [q[0], int(q[1]), 0] for c, q in m.now.items()}, past=m.past, moves=[[int(q["moved"]), int(q["took"])] for q in m.wars])
         if all_: return d
         out = {}
@@ -4029,7 +4525,7 @@ class Host:
             new = as_sent(m, k)
             if len(new) != len(o[k]): o[k] = np.concatenate([o[k], np.zeros(len(new) - len(o[k]), o[k].dtype)])
             q = change(k, o[k], new); q and parts.append(q)
-        words = self.words(daily=daily); head = self.head(); h = (head["s"], head["stop"], head["wait"])
+        words = self.words(daily=daily or rush); head = self.head(); h = (head["s"], head["stop"], head["wait"])
         if parts or words or dt or h != getattr(self, "head_", None): self.head_ = h; data = pack_piece({**head, "j": words}, parts); [p.line.put(1, data) for p in live]
         if rush or now - self.mine > .25: self.mine = now; [self.private(p) for p in live if p.c]
     def whole(self): return pack_piece({**self.head(), "j": self.words(True), "all": True}, [(k, i, a[i]) for k, a in self.old.items() for i in (np.flatnonzero(a),)])          # everything, for somebody who has just come in
@@ -4037,7 +4533,7 @@ class Host:
         m = self.m; q = m.seat_of(p.c); row = own_row(m, p.c); parts = []
         if p.own is None: p.own = np.full(len(row), np.nan, "<f4")
         v = change("own", p.own, row); v and parts.append(v); pairs = lambda d: [[int(a), int(b), int(v)] for (a, b), v in d.items() if v > m.t and p.c in (a, b)]
-        d = dict(vote=m.asked_.get(p.c), asks=q.asks, papers=q.papers, missions=q.missions, talk=q.talk, sent=[[k, int(v)] for k, v in q.sent.items() if v > m.t], armies=m.pack_armies(q.armies), placed=[[int(a), int(b)] for a, b in q.placed.items()], next=q.upnext, forced=q.forced, waits=q.waits, fallen=int(q.fallen), projects=[list(v) for v in m.projects if v[0] == p.c], queue=[[int(x) for x in v] for v in m.queue if v[0] == p.c], study=[[int(v[0]), round(v[1], 1), round(v[2])] for v in m.study_.get(p.c, ())], flights=[[int(x) for x in v] for v in m.flights if v[0] == p.c or v[4] == p.c], hunted=int(m.hunted[p.c]), ahead=m.headstart.get(p.c, 0.), done=m.done.get(p.c, []), truce=pairs(m.truce), cause=pairs(m.cause), soft=pairs(m.soft)); words = {}
+        d = dict(vote=m.asked_.get(p.c), asks=q.asks, papers=q.papers, missions=q.missions, talk=q.talk, sent=[[k, int(v)] for k, v in q.sent.items() if v > m.t], armies=m.pack_armies(q.armies), placed=[[int(a), int(b)] for a, b in q.placed.items()], next=q.upnext, forced=q.forced, waits=q.waits, fallen=int(q.fallen), projects=[list(v) for v in m.projects if v[0] == p.c], queue=[[int(x) for x in v] for v in m.queue if v[0] == p.c], study=[[int(v[0]), round(v[1], 1), round(v[2])] for v in m.study_.get(p.c, ())], flights=[[int(x) for x in v] for v in m.flights if v[0] == p.c or v[4] == p.c], ships=[[int(x) for x in v] for v in m.ships if v[1] == p.c], hunted=int(m.hunted[p.c]), ahead=m.headstart.get(p.c, 0.), done=m.done.get(p.c, []), truce=pairs(m.truce), cause=pairs(m.cause), soft=pairs(m.soft)); words = {}
         for k, v in d.items():
             s = json.dumps(v, default=loose)
             if p.said.get(k) != s: p.said[k] = s; words[k] = json.loads(s)
@@ -4127,6 +4623,7 @@ class Guest:
         if "quick" in J: m.quick = set(J["quick"])
         for k in ("clashes", "strikes", "blasts", "nukes", "rising", "homes", "junk"):
             if k in J: setattr(m, k, J[k])
+        if "far" in J: m.unpack_worlds(J["far"])
         if "loose" in J: m.loose = set(J["loose"])
         if "gaze" in J: m.gaze = {int(c): v for c, v in J["gaze"].items()}
         if "wars" in J: m.wars = [dict(a=a, d=d, start=s, moved=s, took=0, mark=[s, 0]) for a, d, s in J["wars"]]
@@ -4177,6 +4674,7 @@ class Guest:
         if "queue" in J: m.queue = J["queue"]
         if "study" in J: m.study_ = {m.me: J["study"]}; m.headstart = {m.me: J["ahead"]} if J.get("ahead") else {}
         if "flights" in J: m.flights = J["flights"]
+        if "ships" in J: m.ships = J["ships"]
         if "hunted" in J: m.hunted[m.me] = J["hunted"]
         if "done" in J: m.done[m.me] = J["done"]
         for k in ("truce", "cause", "soft"):
@@ -4219,7 +4717,258 @@ TABS = ("Economy", "Build", "Weapons", "Army", "World", "Focus", "Government", "
 RANKS = ("first", "second", "third", "fourth", "fifth", "sixth")
 def effects(d): return [(LASTING[a][v < 0].format(f"{abs(v):.0f}" if a == "like" else f"{abs(v):.0%}"), (v < 0) if a in WORSE else v > 0) for a, v in d.items()]          # lasting bonuses in words
 def thing(kind): t = BUILD[kind][0]; return f"an {t}" if t[:2] == "AI" else f"a {t.lower()}"
-class Game:
+# ---------------------------------------------------------------- the Moon and Mars on the screen
+FARMODES = ("Bases", "Ice", "Ore", "Sunlight"); STRONG = ("None", "A little", "Good", "Plenty"); GIFTCOL = (((58, 64, 72), (74, 104, 134), (96, 152, 200), (176, 220, 246)), ((62, 57, 54), (120, 84, 58), (190, 122, 62), (246, 176, 92)), ((54, 54, 66), (112, 98, 72), (186, 160, 88), (252, 226, 140)))
+TREATS = ("Strict", "Normal", "Good"); BIGBASE = (.09, .2, .7, 1.4), (46, 34, 15, 8)          # how large a base is drawn, by the height of the eye
+class Outside:
+    """Flying to the Moon and to Mars, their globes, bases and panels. A part of Game."""
+    here, flight, farlook, farhover, freeing, homemade, plate = -1, None, 0, 0, 0, False, None; moonlon = -25.          # here: -1 the Earth, 0 the Moon, 1 Mars
+    def start_outside(self):
+        [far(i) for i in (0, 1)]          # before tidy(), so that Python does not search through them again and again
+        c = self.cam; self.balls = Balls(self.ctx, self.w); self.round = []; self.farpaint, self.raws = [None, None], {}; self.farcam = [Camera(c.w, c.h, 14, 8, 2.3), Camera(c.w, c.h, 6, -65, 2.3)]; self.farpick, self.farkey = [0, 0], [None, None]; self.homecam, self.homegoal = c, c.height; self.landings, self.landseen = [], 0; self.farspots = [None, None]
+        self.farcam[MOON].least, self.farcam[MARS].least = .11, .085
+    # ---- getting there
+    def prepare(self, i):                                  # the large pictures are read on the side while you are on the way; True when everything is there
+        if self.farpaint[i]: return True
+        if i not in self.raws:
+            box = self.raws[i] = {}
+            def read():
+                out = {}
+                for k in ("ground", "relief"): s = pygame.image.load(os.path.join(DATA, f"{FAR[i]}_{k}.jpg")); out[k] = (s.get_size(), pygame.image.tobytes(s, "RGB"))
+                box.update(out)
+            threading.Thread(target=read, daemon=True).start()
+        if len(self.raws[i]) < 2: return False
+        w = far(i); p = self.farpaint[i] = FarPainter(self.p, w, i, self.raws.pop(i)); t = FarLettering(self.ctx, w); p.set_names([t.regions(((.95, .94, .90, .66), (1., .93, .84, .70))[i])], t.atlas); self.far_paint(i); q = w.cities; self.farspots[i] = (unit(np.array([v[1] for v in q]), np.array([v[2] for v in q])), np.argsort([-v[3] for v in q])); tidy(); return True
+    def go_world(self, i, then=None):
+        if self.flight or self.sim.talk and i >= 0: return
+        if i == self.here: then and then(); return
+        if self.tab in FULLTABS: self.close_tab()
+        self.gazing = 0; self.trip = self.anchor = self.aim = None; self.spin[:] = 0; self.sel = []; self.pick = 0; self.drag = None; self.freeing = 0; i >= 0 and self.prepare(i); self.flight = [0., i, self.cam.height, then]
+    def set_here(self, i):
+        if self.here < 0: self.homecam, self.homegoal = self.cam, max(NEAREST, min(FARTHEST, self.flight[2] if self.flight else self.goal))
+        old, self.here = self.cam, i; self.cam = self.farcam[i] if i >= 0 else self.homecam; self.cam.w, self.cam.h = old.w, old.h; self.goal = self.homegoal if i < 0 else self.cam.height; self.farhover = self.hover = 0
+        if i == MOON: self.moonlon = wrap(self.cam.lon - 28)
+        self.cam.update()
+    def to_earth(self):                                    # at once, without the flight
+        if self.flight: self.cam.most = FARTHEST; self.cam.height = self.flight[2] if self.flight[0] < 1 else min(FARTHEST, self.cam.height); self.flight = None
+        if self.here >= 0: self.set_here(-1); self.cam.height = self.goal; self.cam.update()
+    def fly_out(self, dt):                                 # away from one globe until it is a dot, then towards the other
+        f, c = self.flight, self.cam; top = 60.
+        if f[0] < 1:
+            f[0] = min(1., f[0] + dt / .8); x = f[0] ** 2; c.most = top + 1; c.height = math.exp(math.log(f[2]) * (1 - x) + math.log(top) * x); c.lon += 16 * dt; c.update()
+            if f[0] >= 1:
+                if f[1] >= 0 and not self.prepare(f[1]): f[0] = .9999; return
+                c.most = FARTHEST; c.height = f[2]; c.lon -= 6; c.update(); self.set_here(f[1]); f[0] = 1.; f[2] = self.goal
+        else:
+            f[0] += dt / .95; x = min(1., f[0] - 1); x = 1 - (1 - x) ** 2.4; c.most = top + 1; c.height = math.exp(math.log(top) * (1 - x) + math.log(f[2]) * x); c.update()
+            if f[0] >= 2: c.most = FARTHEST; c.height = self.goal = f[2]; c.update(); self.flight = None; f[3] and f[3]()
+        self.goal = c.height
+    def far_visit(self, w, p, h=.16):
+        if self.here != w: self.go_world(w, lambda: self.far_visit(w, p, h)); return
+        self.trip = [0., (self.cam.lat, self.cam.lon, self.cam.height), (*latlon(far(w).vec[p]), min(self.cam.height, h))]; self.anchor = None; self.spin[:] = 0; self.farpick[w] = p
+    @property
+    def farsun(self): return unit(-1.5, self.moonlon) if self.here == MOON else self.sun
+    def moon_shine(self, dt):
+        if not self.clock.paused and not self.menu: self.moonlon = wrap(self.moonlon - min(14., self.clock.rate * 360 / 708.7) * dt)
+    # ---- the globe
+    def far_paint(self, i):                                # the colours of the land, when something has changed
+        m, W, P = self.sim, far(i), self.farpaint[i]; who, _ = m.claims(i); seen = m.maps[i] >= LOOKED; g = self.farlook; key = (id(m), m.claim_[i][0] if not g else seen.tobytes(), g)
+        if key == self.farkey[i] or P is None: return
+        self.farkey[i] = key
+        if g: level = np.array([q[g - 1] for q in W.gifts]); P.paint_land(np.where(seen[W.state], 400 + level[W.state], 0) * (np.arange(W.n) > 0), {400 + j: c for j, c in enumerate(GIFTCOL[g - 1])})
+        else: P.paint_land(who, {int(c): self.far_color(int(c)) for c in np.unique(who) if c})
+    def far_color(self, c): return FREECOL[c - FREE] if c >= FREE else self.w.countries[c]["color"]
+    def far_flag(self, c, x, y, w, h):
+        if c < FREE: self.ui.flag(self.w.countries[c]["tag"], x, y, w, h); return
+        ui = self.ui; ui.box(x - 1, y - 1, w + 2, h + 2, (70, 78, 88))
+        if c == FREE + MARS: [ui.box(x + w * i / 3, y, w / 3 + 1, h, q) for i, q in enumerate(((190, 58, 44), (66, 140, 74), (52, 92, 170)))]
+        else: ui.box(x, y, w, h, (20, 38, 92)); a = np.linspace(0, 2 * np.pi, 25); r = h * .32; X, Y = x + w / 2 + r * np.cos(a), y + h / 2 + r * np.sin(a); o = np.ones(24); ui.shape([(X[:-1], Y[:-1]), (X[1:], Y[1:]), (o * (x + w / 2), o * (y + h / 2)), (o * (x + w / 2), o * (y + h / 2))], (232, 230, 218))
+    def far_draw(self):
+        i, c, P, m = self.here, self.cam, self.farpaint[self.here], self.sim; self.far_paint(i); sun = self.farsun
+        def earth():                                       # the Earth stands still in the sky of the Moon, always above the same side
+            q = c.matrix @ np.array((221., 0., 0., 1.))
+            if q[3] > 0: self.balls.draw(self.target, (c.w, c.h), 2, (q[0] / q[3] + 1) / 2 * c.w, (1 - q[1] / q[3]) / 2 * c.h, 30 * self.ui.k, 12, self.sun_lon + 40, (sun @ c.r, sun @ c.u, -float(sun @ c.f)))
+        P.behind = earth if i == MOON else None; P.draw(self.target, c, sun, self.farhover, self.farpick[i], self.set["names"], self.set["night"], .5 if self.farlook else 1.)
+        if not self.flight: self.far_things()
+    def far_size(self, P): c = self.cam; return np.maximum((np.atleast_2d(P) - c.eye) @ c.f, 1e-4) * 2 * math.tan(FOV / 2) / c.h * self.ui.k          # how large one pixel is there
+    def far_things(self):                                  # bases, robots and whatever is landing
+        i, c, m = self.here, self.cam, self.sim; W, sky, sun, h = far(i), self.p.heaven, self.farsun, c.height; up, back = self.leaning(); flat = lambda q: (0, 0, 0, -float(np.clip(.36 + .9 * (float(q @ sun) + .25), .36, 1.)) if self.set["night"] else -1.)
+        if h < 1.4:
+            big = float(np.interp(h, *BIGBASE)); stuff = {}; ways = []
+            for b in m.bases:
+                Z = W.vec[b["p"]]
+                if b["w"] != i or Z @ c.eye < 1.002: continue
+                L = base_plan(tuple(b["parts"])); s = big * float(self.far_size(Z)[0]); at = Z * (1 + .5 * L[1] * s); T = flat(Z); X, Y, U = c.r * s, back * s, up * s; stuff.setdefault("hub", []).append((at, s, T))
+                for j, x, y in L[0]: stuff.setdefault(j, []).append((at + X * x + Y * y, s, T))
+                for x, y, d in L[2]: ways.append((at + X * x + Y * y, (X * x + Y * y) * (-(1 - .24 / d)), (Y * x - X * y) / d, U, T))
+                dark = 1 - ease(-.15, .2, float(Z @ sun))
+                if dark > .02 and self.set["night"]: sky.puff(at + U * .3, L[1] * s * 1.25, (1., .74, .38, .30 * dark), 0.)
+                for j, x, y in L[0]:
+                    if j == GLASSHOUSE and dark > .02 and self.set["night"]: sky.puff(at + X * x + Y * y + U * .15, .62 * s, (.75, .45, .95, .42 * dark), 0.)
+            for j, L in stuff.items(): sky.put(("part", i, j), lambda j=j: part_model(j, i), np.array([q[0] for q in L]), c.r, back, up, np.array([q[1] for q in L]), np.array([q[2] for q in L]))
+            if ways: sky.put(("way", i), lambda: way_model(i), *(np.array([q[a] for q in ways]) for a in range(4)), 1., np.array([q[4] for q in ways]))
+        if h < 1.1:
+            for r in m.robots:
+                if r[2] == i:
+                    P = self.robot_at(r); s = float(np.interp(h, (.07, .3, 1.1), (30, 17, 9))) * float(self.far_size(P)[0])
+                    if P @ c.eye > 1.002: right = float((W.vec[r[4]] - W.vec[r[3]]) @ c.r) >= 0; sky.put("rover", rover_model, P * (1 + .3 * s), c.r * (1 if right else -1), back, up, s, flat(P))
+        for q in self.landings: q[0] == i and self.come_down(sky, *q[1:])
+        sky.draw(self.target, c, sun)
+    def robot_at(self, r): W = far(r[2]); a, b = W.vec[r[3]], W.vec[r[4]]; f = 0. if r[3] == r[4] else ease(0, 1, 1 - (r[5] - (self.clock.hours % 24 + self.clock.part) / 24) / 30); v = a * (1 - f) + b * f; return v / np.linalg.norm(v)
+    def come_down(self, sky, p, kind, c, ok, t):           # a ship lands on its own flame, and the dust flies away flat, as there is no wind
+        W, cam = far(self.here), self.cam; Z = W.vec[p]
+        if Z @ cam.eye < 1.002: return
+        E = np.cross((0., 0., 1.), Z); E /= np.linalg.norm(E); N = np.cross(Z, E); crew = kind in (SETTLERS, NEWCOMERS, LANDING); s = float(np.interp(cam.height, (.07, .3, 1., 2.5), (46, 30, 17, 13))) * float(self.far_size(Z)[0]); up, back = self.leaning(); T = 9.; u = min(1., t / T); hit = T if ok else 8.2; high = (1 - u) ** 2.1 * 9. * s * (1 + 2 * u); side = (N * .8 + E * .5) * high * .8; spot = Z * (1 + .35 * s) - cam.r * (2.2 * s if self.sim.base_at(self.here, p) else 0); P = spot + up * high + side; fade = 1 - ease(17, 20, t); grey = np.array(((.78, .77, .75), (.86, .58, .42))[self.here])
+        if t < hit or ok: sky.put(("lander", crew), lambda: lander_model(crew), P, cam.r, back, up, s * fade, (0, 0, 0, -1.))
+        if t < hit:
+            f = 1 + .2 * math.sin(self.time * 51) + .1 * math.sin(self.time * 87); n = 8; q = np.arange(n) / (n - 1); sky.puff(P - up * (q[:, None] * .95 * f * s), (.20 * (1 - q) ** .7 + .03) * s, np.column_stack([1.2 - .1 * q, 1.05 - .4 * q, .95 - .55 * q, 1. - .8 * q]), 0.); sky.puff(P, 1.3 * s * f, (1., .7, .4, .25), 0.)
+        a = t - 6.2
+        if 0 < a < 12:                                     # dust
+            n = 64; J = np.random.default_rng(p).random((n, 3)); g = np.clip((a - J[:, 0] * 2.6) / 5., 0, 1); w = J[:, 1] * 2 * np.pi; r = (.4 + 5.2 * (1 - (1 - g) ** 2) * (.5 + .6 * J[:, 2])) * s; Q = spot + (cam.r * np.cos(w)[:, None] + back * np.sin(w)[:, None]) * r[:, None] + up * ((.10 + .3 * g * (1 - g)) * s)[:, None]; k = g > 0; sky.puff(Q[k], ((.16 + .7 * g) * s)[k], np.column_stack([np.repeat(grey[None], n, 0), .42 * (1 - g) ** 1.3])[k], 1., (J[:, 2] * 9)[k])
+        if not ok and hit <= t < hit + 6: b = t - hit; g = b / 6; J = np.random.default_rng(7).normal(size=(40, 3)); J /= np.linalg.norm(J, axis=1)[:, None]; sky.puff(spot, (1 + 5 * min(1, b * 3)) * s * max(0., 1 - b * 1.5), (1.2, .9, .6, 1.), 0.); Q = spot + (cam.r * J[:, :1] + back * J[:, 1:2]) * (s * 3.4 * (1 - math.exp(-b)))+ up * np.abs(J[:, 2:]) * s * max(0., 3.2 * b - 1.1 * b * b); sky.puff(Q, .10 * s, (.7, .66, .6, 1 - g), 0.)
+    def watch_landings(self, dt):
+        m = self.sim; new = [q for q in m.landed if q[6] > self.landseen]; self.landseen = max([self.landseen] + [q[6] for q in m.landed])
+        for t, w, p, kind, c, ok, _ in new:
+            if m.t - t < 48: self.landings = (self.landings + [[w, p, kind, c, ok, 0.]])[-5:]
+        for q in self.landings: q[5] += dt
+        self.landings = [q for q in self.landings if q[5] < 20]
+    def far_labels(self):                                  # the names of the bases and of the largest craters
+        i, c, m, ui, k = self.here, self.cam, self.sim, self.ui, self.ui.k; W = far(i); h = c.height; taken = []; built = []; mx, my = self.mouse; L = sorted((b for b in m.bases if b["w"] == i), key=lambda b: (b["c"] != self.country, -b["pop"]))
+        if L:
+            big = float(np.interp(h, *BIGBASE)) if h < 1.4 else 0; Z = W.vec[[b["p"] for b in L]]; X, Y, f = c.screen(Z * (1 + .5 * big * self.far_size(Z) * np.array([base_plan(tuple(b["parts"]))[1] for b in L]))[:, None])
+            for b, x, y, on in zip(L, X.tolist(), Y.tolist(), f):
+                if not on or not -60 < x < c.w + 60 or not -20 < y < c.h + 40: continue
+                wide = big * base_plan(tuple(b["parts"]))[1] * k; built.append((x - wide, y - wide * .7, x + wide, y + wide * .7)); y += (big * (base_plan(tuple(b["parts"]))[1] * .62 + .1) + 8) * k; t = b["name"] if h < 1.5 else ""; n = str(round(b["pop"])); a = ui.width(t, 16, True) if t else 0; v = ui.width(n, 16); w = 34 * k + (a + 7 * k if t else 0) + v + 8 * k; r = (x - w / 2, y, x + w / 2, y + 25 * k)
+                if any(r[0] < q[2] and r[2] > q[0] and r[1] < q[3] and r[3] > q[1] for q in taken): continue
+                taken.append(r); over = r[0] <= mx < r[2] and r[1] <= my < r[3]; mine = b["p"] == self.farpick[i]; ui.box(r[0], y, w, 25 * k, OVER if over or mine else PANEL, .93); self.far_flag(b["c"], r[0] + 5 * k, y + 4.5 * k, 24 * k, 16 * k); t and ui.text(t, r[0] + 34 * k, y + 1.5 * k, 16, INK, True); ui.text(n, r[2] - 8 * k, y + 1.5 * k, 16, DIM, side=1); self.hot.append(((r[0], y, w, 25 * k), lambda b=b: self.far_choose(b["p"])))
+        if h > .8 or not self.set["names"] or not self.farspots[i]: return
+        V, order = self.farspots[i]; x, y, f = c.screen(V); taken += built; least = float(np.interp(h, (.1, .3, .8), (0, 60, 160))); fade = 1 - ease(.55, .8, h); n = 0
+        for j in order[(f & (x > 0) & (x < c.w) & (y > 0) & (y < c.h))[order]].tolist():
+            q = W.cities[j]
+            if q[3] < least or n > 45: break
+            w = ui.width(q[0], 15); X, Y = float(x[j]), float(y[j]); r = (X - w / 2 - 4 * k, Y - 10 * k, X + w / 2 + 4 * k, Y + 10 * k)
+            if any(r[0] < v[2] and r[2] > v[0] and r[1] < v[3] and r[3] > v[1] for v in taken): continue
+            taken.append(r); n += 1; ui.text(q[0], X, Y - 10 * k, 15, (226, 224, 216), False, .86 * fade, side=.5, halo=.9)
+    def globes(self, right, bottom):                       # three small globes: the way from world to world
+        ui, k, c = self.ui, self.ui.k, self.cam; mx, my = self.mouse; to = self.flight[1] if self.flight else self.here; cw = 86 * k; x = right - cw * 3 - 6 * k; y = bottom - 94 * k; self.plate = (round(x - 8 * k), round(y), round(cw * 3 + 14 * k), round(94 * k)); self.hot.append(((x - 8 * k, y, cw * 3 + 14 * k, 94 * k), None)); la, lo = latlon(self.sim.vec[self.sim.seat[self.country]]) if self.country else (20, 15)
+        for j, (i, kind, name, r, a, b) in enumerate(((-1, 2, "Earth", 26, max(-35, min(35, la)), lo), (MOON, 0, "Moon", 19, 8, 0), (MARS, 1, "Mars", 22, 5, -62))):
+            X = x + (j + .5) * cw; Y = y + 34 * k; over = x + j * cw <= mx < x + (j + 1) * cw and y <= my < y + 88 * k; on = i == to; R = r * k * (1.10 if over else 1.); self.round.append((kind, X, Y, R, a, b + (self.time * 24 % 360 if over else 0), (-.55, .45, .75), 1. if on or over else .72)); w = ui.width(name, 17, on); ui.text(name, X, y + 63 * k, 17, BRASS if on else INK if over else (196, 197, 194), on, side=.5); on and ui.box(X - w / 2, y + 86 * k, w, 2 * k, BRASS); self.hot.append(((x + j * cw, y, cw, 88 * k), lambda i=i: self.go_world(i)))
+        return y
+    def far_choose(self, p): i = self.here; self.farpick[i] = 0 if p == self.farpick[i] else p; self.freeing = 0; self.field = None
+    def far_click(self, p, button=1):
+        if button == 3 or not p: self.farpick[self.here] = 0; return
+        m = self.sim; _, base = m.claims(self.here); b = m.base_of(int(base[p])); self.far_choose(b["p"] if b and b["p"] != self.farpick[self.here] else 0 if b else p)
+    def far_tip(self):
+        p, i, m, ui, k = self.farhover, self.here, self.sim, self.ui, self.ui.k
+        if not p or self.over_ui or self.menu or self.flight or self.drag and self.drag["far"] or any(r[0] <= self.mouse[0] < r[0] + r[2] and r[1] <= self.mouse[1] < r[1] + r[3] for r, f in self.hot): return
+        W = far(i); s = int(W.state[p]); who, base = m.claims(i); b = m.base_of(int(base[p])); rows = [(W.states[s][0], 18, INK, True)]
+        if b: rows += [(f"{b['name']}, {self.far_who(b['c'])}", 16, BRASS if b["c"] == self.country else INK, False)]
+        if m.known(i, p): g = W.gifts[s]; rows += [(f"{t}: {STRONG[v].lower()}", 16, INK if v > 1 else DIM, False) for t, v in zip(GIFTS, g)]
+        else: v = m.maps[i][s] / LOOKED; rows += [(f"A robot has seen {v:.0%} of it" if v else "No robot has been here", 16, DIM, False)]
+        for r in m.robots:
+            if r[2] == i and W.state[r[3]] == s: rows.append((f"A robot of {'yours' if r[1] == self.country else m.name(r[1])} drives here", 16, INK, False)); break
+        wd = max(ui.width(t, z, b_) for t, z, c, b_ in rows) + 22 * k; ht = sum(z * 1.32 for t, z, c, b_ in rows) * k + 14 * k; x, y = self.mouse[0] + 18 * k, self.mouse[1] + 20 * k; x = self.mouse[0] - wd - 10 * k if x + wd > self.cam.w else x; y = self.mouse[1] - ht - 10 * k if y + ht > self.cam.h else y; ui.box(x, y, wd, ht, PANEL, .93); y += 5 * k
+        for t, z, c, b_ in rows: ui.text(t, x + 11 * k, y, z, c, b_); y += z * 1.32 * k
+    def far_who(self, c): return "yours" if c == self.country else self.sim.far_name(c)
+    # ---- the panels
+    def far_order(self, name, *a, done=""): self.do(name, *a, then=lambda why: (why and self.say(why + "."), not why and done and self.say(done), self.after()))
+    def send_up(self, kind, p): n = self.sim.cargo(kind); self.far_order("send_far", kind, self.here, p, done=f"{n[0].upper() + n[1:]}: the rocket is being prepared")
+    def price_up(self, kind, w): m, me = self.sim, self.country; h = m.host_for(me, True); return m.far_price(me, kind, w, h[0] if h else me)
+    def far_panel(self):
+        i, k, m = self.here, self.ui.k, self.sim; p = self.farpick[i]; s = Sheet(self, 20 * k, 132 * k, 380); b = m.base_at(i, p) if p else None
+        if self.flight or m.fallen: return
+        (self.base_sheet(s, b) if b["c"] == self.country else self.strange_base(s, b)) if b else self.region_sheet(s, p) if p else self.far_sheet(s)
+    def gate_words(self):
+        m = self.sim; day = lambda d: day_text(START + timedelta(days=m.t // 24 + d)); g = m.gate()
+        return "Your ships fly to Mars in 70 days, whenever you like." if m.tech[self.country, TECH["fastship"]] else f"Mars is near now. Ships can leave until {day(m.gate_ends())}, and they fly for seven months." if not g else f"Mars is far away. Ships can leave again from {day(g)}; until then they wait in orbit. The flight takes seven months."
+    def far_sheet(self, s):                              # nothing is chosen: what is going on here
+        i, m, k, me = self.here, self.sim, self.ui.k, self.country; W = far(i); T = m.tech[me]; L = [b for b in m.bases if b["w"] == i]; mine = sorted((b for b in L if b["c"] == me), key=lambda b: -b["pop"]); s.title(("The Moon", "Mars")[i])
+        s.para("Four days away from home." if i == MOON else self.gate_words(), INK, 17); need_ = next((t for t in ("landers", "moonbase") + ("marsway",) * i if not T[TECH[t]]), "")
+        if mine:
+            s.head("Your bases")
+            for b in mine[:6]: q = m.balance(b); v = q["earn"] - q["cost"]; low = q["power"][0] < q["power"][1] - .1; s.option(b["name"], "Not enough power" if low else "They want to decide for themselves" if b["bond"] < 45 else f"{b['pop']:.0f} people, room for {q['room']}", False, lambda b=b: self.far_visit(i, b["p"]), cash(v, True) + " a day")
+        rob = [r for r in m.robots if r[1] == me and r[2] == i]
+        if rob:
+            s.head("Your robots")
+            for r in rob: st = int(W.state[r[3]]); f = m.maps[i][st] / LOOKED; s.option(W.states[st][0], f"has seen {f:.0%} of it" if f < 1 else "drives on to the next region", False, lambda r=r: self.far_visit(i, r[3], .12))
+        way = [(m.cargo(q[1]), q[8] % FARMANY, f"starts in {many(max(1, sum(v[3] for v in m.flights[:j + 1] if v[5] == q[5])), 'day')}") for j, q in enumerate(m.flights) if q[0] == me and q[1] >= ROBOT and q[8] // FARMANY == i] + [(m.cargo(q[2]), q[4], f"waits, {q[5]} days" if q[5] else f"{many(q[6], 'day')} left") for q in m.ships if q[1] == me and q[3] == i]
+        if way: s.head("On the way"); [s.sum(self.ui.cut(f"{a[0].upper()}{a[1:]} to {(m.base_at(i, p) or {}).get('name') or far_place(i, p)}", 17, 232 * k), t) for a, p, t in way[:6]]; len(way) > 6 and s.para(f"and {len(way) - 6} more")
+        if need_:
+            s.head("What you need first"); s.para({"landers": "Robots that can land here. They look at the ground, and where they have been people can live.", "moonbase": "Houses that keep people alive out here. Until then robots can look for good places.", "marsway": "A ship that keeps people alive for seven months. Until then robots can look for good places."}[need_], INK, 17); s.gap(4); s.main(f"Research “{TECHS[TECH[need_]]['name']}”", lambda: (setattr(self, "probe", need_), self.tab == "Research" or self.open("Research")))
+        if T[TECH["landers"]] and len(mine) < 3:
+            who = m.claims(i)[0]; good = sorted((q for q in range(1, len(W.states)) if m.maps[i][q] >= LOOKED and not who[W.inside[q]].any()), key=lambda q: -(2 * min(W.gifts[q][0], 2) + 1.3 * W.gifts[q][1] + W.gifts[q][2]))[:3]
+            if good: s.head("Good places that nobody has"); [s.option(W.states[q][0], ", ".join(f"{('no', 'little', 'good', 'plenty of')[v]} {t.lower()}" for t, v in zip(GIFTS, W.gifts[q])), False, lambda q=q: self.far_visit(i, int(W.inside[q][len(W.inside[q]) // 2]), .3)) for q in good]
+            s.gap(4); s.para("Click the ground to send a robot or people there.", BRASS, 17)
+        f = m.free[i]; rest = {}; [rest.setdefault(b["c"], []).append(b) for b in L if b["c"] != me and b["c"] < FREE]
+        if rest or f:
+            s.head("Who else lives here")
+            for c, B in sorted(rest.items(), key=lambda q: -sum(b["pop"] for b in q[1]))[:4]: self.far_row(s, c, B)
+        if f: B = [b for b in L if b["c"] == FREE + i]; self.far_row(s, FREE + i, B); self.free_words(s, i)
+        s.end()
+    def far_row(self, s, c, B): k = self.ui.k; y = s.y; s.ops.append(lambda: self.far_flag(c, s.l, y + 2 * k, 30 * k, 20 * k)); s.put(self.ui.cut(self.sim.far_name(c), 17, 150 * k), s.l + 40 * k, y, 17, RED if c < FREE and self.sim.war[self.country, c] else INK); s.put(f"{many(len(B), 'base')}, {many(round(sum(b['pop'] for b in B)), 'person', 'people')}", s.r, y, 16, DIM, side=1); s.y += 27 * k
+    def free_words(self, s, i):                            # the people here who govern themselves
+        m, me = self.sim, self.country; f = m.free[i]; v = f["rel"].get(me, 10.)
+        if me in f["foe"]: s.para("They broke away from you and are still angry. Accept that they are free, or send soldiers to their bases.", INK, 17); s.gap(4); s.buttons([("Accept their freedom", lambda: self.far_order("accept_far", i), True), (f"Send a present, {cash(2000)}", lambda: self.far_order("gift_far", i), False)]); return
+        t = m.far_trade(me, i); s.row("Relations", f"{mood_name(v)} ({v:+.0f})".replace("-", "−"), GREEN if v >= 20 else INK); s.row("Trade", f"{cash(t, True)} a day" if t else "needs robots on other worlds, or good friends", GREEN if t else DIM); s.gap(4); s.buttons([(f"Send a present, {cash(2000)}", lambda: self.far_order("gift_far", i, done=f"{f['name']} thanks you"), False)])
+    def region_sheet(self, s, p):                          # land without a base
+        i, m, k, me = self.here, self.sim, self.ui.k, self.country; W = far(i); st = int(W.state[p]); name, reg = W.place(p), W.states[st][0]; s.title(reg); known = m.known(i, p)
+        if known: [s.level(t, v, GIFTCOL[j][3]) for j, (t, v) in enumerate(zip(GIFTS, W.gifts[st]))]; s.gap(2); s.para("Ice becomes water and air, ore becomes money, and sunlight becomes power.")
+        else: v = m.maps[i][st] / LOOKED; s.para("Nobody knows what is here. Send a robot, and in about four months you will." if not v else f"A robot has seen {v:.0%} of this region. People can live here as soon as it is finished.", INK, 17)
+        name and name != reg and s.row("Near", name); s.row("Ground", W.terrains[W.terrain[p]]); s.gap(6); a, b = self.price_up(ROBOT, i), self.price_up(SETTLERS, i)
+        for kind, text, price, on in ((SETTLERS, "Send people here", b, known), (ROBOT, "Send a robot here", a, not known)):
+            if kind == ROBOT and known: continue
+            why = m.why_not_fly(me, kind, i, p)
+            if not known and kind == SETTLERS: continue
+            if why and not why.startswith("Not enough"): s.para(why + ".", RED if "belongs" in why else INK, 17)
+            else: s.main(f"{text}, {cash(price)}", lambda kind=kind: self.send_up(kind, p), not why); why and s.para(why + ".", RED)
+            if kind == SETTLERS and not why: s.para(f"Four people, a home and solar panels. {'They are there four days after the start.' if i == MOON else self.gate_words()}")
+        s.end(lambda: self.far_choose(0))
+    def strange_base(self, s, b):                          # a base of somebody else
+        i, m, me = self.here, self.sim, self.country; c = b["c"]; s.title(b["name"]); s.para(f"A base of {m.far_name(c)}." if c < FREE else f"It belongs to {m.far_name(c)}. The people here govern themselves.", INK, 17); s.row("People", f"{b['pop']:.0f}"); s.row("Soldiers", str(b["guard"]) if b["guard"] else "None"); c >= FREE and self.free_words(s, i)
+        if c < FREE and m.war[me, c] or c >= FREE and me in m.free[i]["foe"]:
+            n = TROOP * (1 + m.coming(me, i, b["p"], (LANDING,))); d = (b["guard"] + .12 * b["pop"] + 1) * 1.25; f = n / d; s.head("Take this base"); s.para(f"With {n} soldiers {'you would surely win' if f > 1.8 else 'you would probably win' if f > 1.15 else 'it could go either way' if f > .85 else 'you would lose'}.", GREEN if f > 1.15 else RED if f < .85 else INK, 17); why = m.why_not_fly(me, LANDING, i, b["p"]); s.gap(4)
+            if why and not why.startswith("Not enough"): s.para(why + ".", RED, 17)
+            else: s.main(f"Send {TROOP} soldiers, {cash(self.price_up(LANDING, i))}", lambda: self.send_up(LANDING, b["p"]), not why)
+        s.end(lambda: self.far_choose(0))
+    def base_sheet(self, s, b):                            # your own base: the people on the left, what to build on the right
+        i, m, k, me = self.here, self.sim, self.ui.k, self.country; q = m.balance(b); T = m.tech[me]; p = b["p"]; i_ = b["id"]
+        if self.field == "farname": s.entry("farname"); s.buttons([("Name it", self.written, True), ("Cancel", lambda: setattr(self, "field", None), False)])
+        else: y = s.y; s.title(self.ui.cut(b["name"], 26, 184 * k, True), self.w.countries[me]["tag"]); s.small("Rename", s.r - 96 * k, y + 1 * k, 66 * k, lambda: self.write_in("farname", b["name"]), h=26)
+        s.para(f"{b['pop']:.0f} people live here" + (f", with room for {q['room'] - b['pop']:.0f} more." if q["room"] - b["pop"] >= 1 else ". There is no free room."), INK, 17); s.head("What they need")
+        for t, key, col in (("Air", "air", BLUE), ("Water", "water", BLUE), ("Food", "food", GREEN), ("Power", "power", BRASS)): a, n = q[key]; s.share(t, a, n, RED if key == "power" and a < n - .05 else col)
+        s.para("There is not enough power, so everything works more slowly. Build a solar field or a reactor." if q["power"][0] < q["power"][1] - .05 else f"What is missing comes from the Earth, {cash(q['buy'] * BRINGS[i])} a day." if q["buy"] > .3 else "This base needs nothing from the Earth any more.", RED if q["power"][0] < q["power"][1] - .05 else DIM if q["buy"] > .3 else GREEN); s.gap(2); v = q["earn"] - q["cost"]; s.sum("Costs", cash(-q["cost"], True) + " a day"); q["earn"] and s.sum("The mines earn", cash(q["earn"], True) + " a day"); q["labs"] and s.sum("Your research is faster by", f"{.02 * q['labs']:.0%}"); q["hands"] < .97 and s.para("There are not enough people for all the machines.", RED)
+        s.head("How they feel"); s.bar("Mood", b["mood"] / 100, RED if b["mood"] < 35 else GREEN); s.bar("Loyalty", b["bond"] / 100, RED if b["bond"] < 45 else BRASS); goal = m.bond_goal(b); why = min(m.bond_parts(b)[1:], key=lambda a: a[1]); s.para(f"Loyalty {'rises' if goal > b['bond'] + 1 else 'falls' if goal < b['bond'] - 1 else 'stays about the same'}." + (f" {why[0]}." if why[1] < -8 else "")); s.gap(4)
+        s.put("Treat them", s.l, s.y + 5 * k, 17, DIM); w = (s.r - s.l - 100 * k) / 3; [s.small(t, s.l + 100 * k + j * w, s.y, w - 6 * k, lambda j=j: b["treat"] == j or self.do("care_far", i_, j, then=lambda r: self.after()), b["treat"] == j, 32) for j, t in enumerate(TREATS)]; s.y += 40 * k; s.para(("They work 15% more, and they will not forget it.", "", f"Better food, and calls home every day. It costs {cash(b['pop'] * CARE[2])} a day.")[b["treat"]]) if b["treat"] != 1 else None
+        s.head("Send"); a, g = m.why_not_fly(me, NEWCOMERS, i, p), m.why_not_fly(me, LANDING, i, p); s.option(f"{CREW} people", a if a and not a.startswith("Not enough") else "they come by rocket and move in", False, lambda: self.send_up(NEWCOMERS, p), cash(self.price_up(NEWCOMERS, i)), dim=bool(a)); s.option(f"{TROOP} soldiers", f"{b['guard']} guard this base" if b["guard"] else "nobody guards this base", False, lambda: self.send_up(LANDING, p), cash(self.price_up(LANDING, i)), dim=bool(g))
+        if b["pop"] >= 20:
+            if self.freeing == i_: s.gap(4); s.para("They would govern themselves from now on, as a friend of yours." + (f" They would join {m.free[i]['name']}." if m.free[i] else ""), INK, 17); s.gap(2); s.buttons([("Let them go", lambda: (setattr(self, "freeing", 0), self.far_order("free_far", i_)), True), ("Keep the base", lambda: setattr(self, "freeing", 0), False)])
+            else: s.option("Let them govern themselves", "", False, lambda: setattr(self, "freeing", i_), h=30)
+        s.end(lambda: self.far_choose(0)); s = Sheet(self, s.x + s.W + 8 * k, s.y0, 380); s.title("Build"); dust = bool(T[TECH["dust"]]) and b["parts"][OREPIT] > 0; own = dust and self.homemade
+        if dust: s.buttons([("By rocket", lambda: setattr(self, "homemade", False), not own), ("Out of dust, there", lambda: setattr(self, "homemade", True), own)])
+        ice, ore, sun = m.gifts(i, p); says = (f"room for {CREW * 2 if T[TECH['dust']] else CREW} people", f"{1 + 3 * sun} power here", "30 power, day and night", f"{8 * ice} water a day here", "air for 16 people, out of water", "food for 10 people, and a little air", f"earns {cash(ORE * ore * q['he3'])} a day here", "your research is 2% faster")
+        for j, d in enumerate(BASEPART):
+            why = m.why_not_make(me, b, j) if own else m.why_not_fly(me, FARPART + j, i, p); price = d["price"] * HOMEMADE if own else self.price_up(FARPART + j, i); n = b["parts"][j]; come = m.coming(me, i, p, (FARPART + j,)) + sum(v[0] == j for v in b["make"]); use = f", needs {d['uses']} power" if d["uses"] else ""
+            s.option(f"{d['name']}: {n}" + (f" and {come} on the way" if come else ""), why if why and not why.startswith("Not enough") else says[j] + use, False, (lambda j=j: self.far_order("build_far", i_, j, done=f"{b['name']} builds {m.cargo(FARPART + j)}")) if own else (lambda j=j: self.send_up(FARPART + j, p)), cash(price), dim=bool(why))
+        s.gap(4); h = m.host_for(me, True); s.para("Built out of dust and ore, one after the other, 60 days each." if own else f"Every part comes with a heavy rocket from {m.pad_spot(h[1])[0]}. {m.risk(me, h[0]):.0%} of them fail." if h else "You need a launch site and heavy rockets, or a friend who has both.")
+        if b["make"]: s.head("They build now"); [s.sum(BASEPART[j]["name"], many(n, "day") if a == 0 else "waits") for a, (j, n) in enumerate(b["make"])]; s.buttons([("Stop the last one", lambda: self.do("stop_far", i_, then=lambda r: self.after()), False)])
+        s.end()
+_plans, _parts = {}, {}
+def base_plan(parts):                                      # where everything stands: (kind, x, y) of every part, how far it reaches, and the covered ways
+    if parts not in _plans:
+        left, todo = list(parts), []
+        while sum(left) and len(todo) < 30:                # some of everything, also when there is more than fits
+            for j in (HUT, GLASSHOUSE, AIRPLANT, FARLAB, ICEPIT, PILE, SUNFIELD, OREPIT):
+                if left[j]: left[j] -= 1; todo.append(j)
+        todo = sorted(todo[:30], key=(HUT, FARLAB, GLASSHOUSE, AIRPLANT, ICEPIT, PILE, SUNFIELD, OREPIT).index); P = places_up(len(todo)); len(_plans) > 500 and _plans.clear()
+        _plans[parts] = [(j, x, y) for j, (x, y) in zip(todo, P)], max([.9] + [max(abs(x), abs(y)) + .6 for x, y in P]), [(x, y, math.hypot(x, y)) for j, (x, y) in zip(todo, P) if j in (HUT, FARLAB, GLASSHOUSE, AIRPLANT) and math.hypot(x, y) < 1.9]
+    return _plans[parts]
+def part_model(j, world):
+    m = Mesh()
+    if j == "hub": hub_model(m)
+    else: module(m, j, 0., 0., world)
+    return m
+def way_model(world): m = Mesh(); tunnel(m, (0, 0, .01), (1, 0, .01), .07, tuple(v * .88 for v in GROUNDS[world]), n=8); return m
+class Game(Outside):
     def __init__(self, ctx, size, target, settings=None):
         self.ctx, self.target = ctx, target; self.set = dict(names=True, night=True, full=False, papers=True); self.set.update(settings or {}); self.w = World("earth"); self.p = Painter(ctx, self.w); self.letters = Lettering(ctx, self.w); self.seaname = self.letters.waters()
         self.p.set_names([self.seaname, self.letters.countries()], self.letters.atlas); self.cam = Camera(*size); self.ui = UI(ctx, max(.8, size[1] / 1080)); self.goal = self.cam.height; self.anchor = None; self.drag = None; self.spin = np.zeros(2); self.mouse = (size[0] // 2, size[1] // 2); self.over_ui = False
@@ -4228,7 +4977,7 @@ class Game:
         self.facts = None; self.stage = "pick"; self.country = self.chosen = 0; self.clock = Clock(); self.trip = None; self.settle = 0.; self.search = ""; self.scroll = 0; self.sure = False; self.note = ("", 0.); self.time = 0.; self.card_facts = None; self.saves = read_saves(self.w)
         self.w.dirty = []; self.sim = Sim(self.w); self.fresh = True; self.tab = None; self.aim = None; self.sel = []; self.stacks = []; self.plan = None; self.resort = False; self.lines = {}; self.shown = None; self.namer = None; self.ghost = (None, None); self.askwar = 0; self.scrap = False; self.feed = []; self.heard = 0; self.named = 0.; self.boxing = None; self.lastclick = (0., None); self.daynow = -1; self.oldmode = None; self.writing = None; self.answer = ""
         self.order = sorted(range(1, len(self.w.countries)), key=lambda i: plain(self.w.countries[i]["name"])); self.words = {i: plain(self.w.countries[i]["name"]) + " " + ALIASES.get(self.w.countries[i]["name"], "") for i in self.order}
-        self.key = read_key(); tidy()
+        self.key = read_key(); self.start_outside(); tidy()
     # ---- the admin menu
     key, admin, adminpage, newkind, newmany = None, False, 0, 0, 5; hostpower = False          # hostpower: the host may use it too, as long as everybody can see that
     @property
@@ -4304,7 +5053,7 @@ class Game:
         self.close_lobby(); self.settle_in(country); self.fly(country); self.say(f"You lead {self.sim.name(country)} now")
     # ---- choosing a country, starting, leaving
     def settle_in(self, country):                          # the screen of a new leader: nothing chosen, nothing open
-        self.country, self.stage, self.pick, self.facts, self.drag, self.menu, self.sure, self.search = country, "play", 0, None, None, False, False, ""; self.settle = 2.; self.close_tab(); self.aim = None; self.lines = {}; self.told = False; self.asked = []; self.talking = False; self.mode(self.look_ if self.look_ < 3 else 0); self.feedseen = []; self.sel = []; self.feed = []; self.askwar = 0; self.scrap = False; self.chose, self.roam = "", (0., 0.); self.daynow = -1; self.answer = ""; self.risen, self.liftoffs, self.gazing, self.flying, self.pathkey = None, [], 0, None, None
+        self.to_earth(); self.farpick, self.landings = [0, 0], []; self.country, self.stage, self.pick, self.facts, self.drag, self.menu, self.sure, self.search = country, "play", 0, None, None, False, False, ""; self.settle = 2.; self.close_tab(); self.aim = None; self.lines = {}; self.told = False; self.asked = []; self.talking = False; self.mode(self.look_ if self.look_ < 3 else 0); self.feedseen = []; self.sel = []; self.feed = []; self.askwar = 0; self.scrap = False; self.chose, self.roam = "", (0., 0.); self.daynow = -1; self.answer = ""; self.risen, self.liftoffs, self.gazing, self.flying, self.pathkey = None, [], 0, None, None
     def pick_country(self, c):
         if self.away: self.net.stage == "ready" and self.net.move(c)
         else: self.begin(c, self.saves.get(c))
@@ -4327,7 +5076,7 @@ class Game:
     def save(self, wait=True):
         if self.stage != "play" or self.away: return True
         if self.writing: self.writing.join(); self.writing = None
-        data = (self.w, self.country, Clock(self.clock.hours, self.clock.speed), (self.cam.lat, self.cam.lon, self.cam.height), self.sim.pack()); folder = self.folder
+        data = (self.w, self.country, Clock(self.clock.hours, self.clock.speed), (self.homecam.lat, self.homecam.lon, self.cam.height if self.here < 0 and not self.flight else self.homegoal), self.sim.pack()); folder = self.folder
         if not wait:                                       # the monthly save is written on the side, so the game does not stop
             def run():
                 try: write_save(*data, wait=True, folder=folder)
@@ -4343,16 +5092,17 @@ class Game:
         else: self.menu = False
     def say(self, text): self.note = (text, self.time + 6)
     def select(self, country, fly=False): self.chosen, self.sure, self.card_facts = country, False, None; country and fly and self.fly(country)
-    def look(self, lat, lon, height): c = self.cam; c.lat, c.lon, c.height = lat, lon, height; c.update(); self.goal = c.height; self.trip = self.anchor = None; self.spin[:] = 0
+    def look(self, lat, lon, height): self.to_earth(); c = self.cam; c.lat, c.lon, c.height = lat, lon, height; c.update(); self.goal = c.height; self.trip = self.anchor = None; self.spin[:] = 0
     def view_of(self, country):                            # from where the whole country can be seen
         if country not in self.letters.placed: return None
         la, lo = latlon(self.letters.placed[country][1][0, 9:12].astype(float)); size = math.sqrt(float(self.w.area[self.w.holder == country].sum())) / self.w.radius; return la, lo, max(.07, min(1.7, size * 3.6))
     def fly(self, country):
-        to = self.view_of(country); self.gazing = 0
+        to = self.view_of(country); self.gazing = 0; self.to_earth()
         if to is None: return
         self.trip = [0., (self.cam.lat, self.cam.lon, self.cam.height), to]; self.anchor = None; self.spin[:] = 0
     def go_home(self):
         if self.tab in FULLTABS: self.close_tab()              # the tree would hide the globe
+        if self.here >= 0: self.go_world(-1, lambda: self.fly(self.country)); return
         self.sim.fallen or self.fly(self.country)
     def pause(self):
         if self.sim.talk and self.stage == "play": self.say("Finish the peace talks first"); return
@@ -4380,6 +5130,7 @@ class Game:
         what, self.field = self.field, None
         if what == "bloc": self.start_bloc()
         elif what == "home": self.name_station()
+        elif what == "farname": b = self.sim.base_at(self.here, self.farpick[self.here]) if self.here >= 0 else None; b and self.far_order("name_far", b["id"], self.texts.get("farname", ""))
         elif what == "name" and self.stage == "play": self.let_in()
         elif what == "chat": self.net and self.net.say(self.texts.get("chat", "")); self.texts["chat"] = ""
         elif what == "address": self.join(self.texts["address"])
@@ -4402,12 +5153,15 @@ class Game:
         elif self.stage == "play" and self.tab: self.close_tab()
         elif self.stage == "play" and self.friends: self.friends = False
         elif self.stage == "play" and self.admin: self.admin = False
+        elif self.here >= 0 and self.farpick[self.here]: self.farpick[self.here] = 0; self.freeing = 0
+        elif self.here >= 0 or self.flight: self.go_world(-1)
         elif self.stage == "pick" and self.search: self.search = ""; self.scroll = 0
         elif self.stage == "pick" and self.chosen: self.select(0)
         elif self.pick: self.choose(0)
         else: self.menu = True
-    def resize(self, w, h): self.cam.w, self.cam.h = w, h; self.cam.update(); self.ui.k = max(.8, h / 1080); self.ui.fonts.clear(); self.ui.clear()
+    def resize(self, w, h): [(setattr(c, "w", w), setattr(c, "h", h), c.update()) for c in {id(c): c for c in (self.cam, self.homecam, *self.farcam)}.values()]; self.ui.k = max(.8, h / 1080); self.ui.fonts.clear(); self.ui.clear()
     def mode(self, m):
+        if self.here >= 0 and self.stage == "play" and not self.sim.talk: self.farlook = m if m < len(FARMODES) else self.farlook; return
         if m >= 3 and self.stage != "play": m = 0
         if m != self.look_: self.look_ = m; self.p.mode = 0 if m >= 3 else m; self.tint(); self.p.redraw()
     look_, tinted = 0, None
@@ -4429,8 +5183,9 @@ class Game:
     def zoom(self, steps, x, y):
         if self.stage == "pick" and x < 420 * self.ui.k: self.scroll = max(0, self.scroll - int(math.copysign(max(1, abs(steps)), steps)) * 2); return
         if self.stage == "play" and self.tab in FULLTABS: self.slide_to = None; self.roam = (self.roam[0] - steps * 90 * self.ui.k * (self.tab == "Research"), self.roam[1] - steps * 90 * self.ui.k); return
+        if self.flight: return
         if self.gazing: self.nearer = max(.35, min(3., self.nearer * .88 ** steps)); return
-        self.trip = None; self.goal = max(NEAREST, min(FARTHEST, self.goal * .84 ** steps)); self.anchor = (self.cam.hit(x, y), x, y); self.spin[:] = 0
+        self.trip = None; self.goal = max(self.cam.least, min(self.cam.most, self.goal * .84 ** steps)); self.anchor = (self.cam.hit(x, y), x, y); self.spin[:] = 0
     def step(self, dt, keys=()):
         c = self.cam; self.time += dt
         self.finder and self.finder.step()
@@ -4448,7 +5203,9 @@ class Game:
                 if time.perf_counter() > stop: self.clock.hours = a + h + 1; break       # a huge war on a slow computer: time runs slower instead of the picture freezing
             if self.clock.now.month != month: self.save(wait=False)
             if n: self.after()
-        self.shine(dt); self.airtime += 0 if self.clock.paused or self.menu else dt; self.stage == "play" and (self.blast_marks(dt), self.fly_on(dt)); keys = () if self.gazing else keys
+        self.shine(dt); self.moon_shine(dt); self.stage == "play" and self.watch_landings(dt)
+        if self.flight: self.trip = None; keys = (); self.fly_out(dt); c = self.cam
+        self.airtime += 0 if self.clock.paused or self.menu else dt; self.stage == "play" and (self.blast_marks(dt), self.fly_on(dt)); keys = () if self.gazing else keys
         if self.trip:
             t = self.trip; t[0] += dt / 1.3; f = ease(0, 1, t[0]); a, b = unit(*t[1][:2]), unit(*t[2][:2]); w = math.acos(max(-1, min(1, float(a @ b)))); v = b if w < 1e-4 or w > 3.13 else (a * math.sin((1 - f) * w) + b * math.sin(f * w)) / math.sin(w); c.lat, c.lon = latlon(v)
             c.height = self.goal = math.exp(math.log(t[1][2]) * (1 - f) + math.log(t[2][2]) * f) + math.sin(math.pi * f) * min(.8, w * .4); c.update()
@@ -4467,7 +5224,7 @@ class Game:
             try:
                 while dt == 0 or time.perf_counter() < stop: next(self.namer)
             except StopIteration as end: self.namer = None; self.p.set_names([self.seaname, end.value], self.letters.atlas)
-        p = None if self.over_ui or self.menu or self.drag and self.drag["far"] else c.hit(*self.mouse); self.hover = self.w.at(p) if p is not None else 0
+        p = None if self.over_ui or self.menu or self.drag and self.drag["far"] else c.hit(*self.mouse); at = self.w if self.here < 0 else far(self.here); p = at.at(p) if p is not None and not self.flight else 0; self.hover, self.farhover = (p, 0) if self.here < 0 else (0, p)
     def shine(self, dt):                                   # where the sun stands. It never races: at high speed it circles calmly and falls into step again when time slows
         if self.stage == "pick": self.sun_lon = wrap(self.sun_lon + wrap(self.cam.lon - 18 - self.sun_lon) * (1 - math.exp(-dt * 1.5))); return
         d = self.clock.now; true = wrap((12 - d.hour - d.minute / 60 - self.clock.part) * 15); rate = self.clock.rate * 15
@@ -4503,7 +5260,8 @@ class Game:
                 if f: f()
                 return
         if self.menu: self.menu = False; return
-        self.drag = dict(at=(x, y), button=button, shift=shift, box=self.stage == "play" and not self.aim and not self.sim.talk and (button == 3 or shift and button == 1), draw=[] if self.aim and button == 1 else None, point=self.cam.hit(x, y), far=False, last=(self.cam.lat, self.cam.lon, time.perf_counter())); self.spin[:] = 0
+        if self.flight: return
+        self.drag = dict(at=(x, y), button=button, shift=shift, box=self.stage == "play" and self.here < 0 and not self.aim and not self.sim.talk and (button == 3 or shift and button == 1), draw=[] if self.aim and button == 1 else None, point=self.cam.hit(x, y), far=False, last=(self.cam.lat, self.cam.lon, time.perf_counter())); self.spin[:] = 0
     def motion(self, x, y):
         old, self.mouse = self.mouse, (x, y)
         if self.gazing and self.drag: self.turned = [self.turned[0] - (x - old[0]) * .005, max(-.35, min(1.35, self.turned[1] + (y - old[1]) * .004))]; return
@@ -4531,7 +5289,9 @@ class Game:
         if d["far"]:
             if time.perf_counter() - d["last"][2] > .06: self.spin[:] = 0
             return
-        self.spin[:] = 0; p = self.cam.hit(x, y); p = self.w.at(p) if p is not None else 0
+        self.spin[:] = 0; p = self.cam.hit(x, y)
+        if self.here >= 0: self.far_click(far(self.here).at(p) if p is not None else 0, d["button"]); return
+        p = self.w.at(p) if p is not None else 0
         if self.stage == "play": self.click(p, x, y, d["button"], d["shift"])
         else: self.select(int(self.w.holder[p]) if p and self.w.kind[p] == 1 else 0)
     def click(self, p, x, y, button=1, shift=False):       # a click on the globe while playing
@@ -4568,7 +5328,7 @@ class Game:
         self.do("send", self.sel, p, then=lambda why: why and self.say(why))
     # ---- armies
     def take_army(self, a, add=False):                     # a click on its card; once more flies there
-        ids = self.sim.in_army(a["id"])
+        ids = self.sim.in_army(a["id"]); self.to_earth()
         if add: self.sel = self.sel + [i for i in ids.tolist() if i not in self.sel]; return
         if self.lead == a["id"] and len(ids): X = self.sim.vec[self.sim.u["loc"][ids]]; v = X.mean(0); v /= np.linalg.norm(v); self.trip = [0., (self.cam.lat, self.cam.lon, self.cam.height), (*latlon(v), max(.09, min(1.2, 2.6 * math.acos(max(-1, min(1, float((X @ v).min())))))))]; self.anchor = None; self.spin[:] = 0
         self.sel = ids.tolist(); self.lead = a["id"]; self.pick = 0; self.scrap = False
@@ -4611,6 +5371,7 @@ class Game:
         if self.sim.fallen and t != "World" or self.sim.talk: return
         self.gazing = 0
         if self.tab == t: self.close_tab(); return
+        if t == "Build" and self.here >= 0: self.go_world(-1, lambda: self.open(t)); return          # it needs the map of the Earth
         self.close_tab(); self.tab = t; self.askwar = 0; self.resort = False; self.answer = ""; self.adverts, self.ad, self.aipick = False, (-1, 0), None
         if t == "Focus": q = self.sim.now.get(self.country); self.chose = q[0] if q else self.chose; self.sel = []; self.choose(0); self.aim = None; self.laid = None; self.slide_to = None
         if t == "Research": self.treeroam, self.roam = self.roam, (0., 0.); self.sel = []; self.choose(0); self.aim = None; self.laid = None; run = self.sim.study_.get(self.country); self.probe = self.probe or (TECHS[run[0][0]]["id"] if run else next((f["id"] for j, f in enumerate(TECHS) if self.sim.open_study(self.country, j)), ""))
@@ -4809,25 +5570,29 @@ class Game:
         if t.paused: ui.text("Paused", x + W - 14 * k, y + 31 * k, 17, BRASS, side=1)
     def frame(self):
         ui, c = self.ui, self.cam; k = ui.k; self.hot = []; ui.start(); w = self.w; pl = (int(w.holder[self.pick]) if self.pick else 0) if self.stage == "play" else self.chosen
-        self.p.sky = self.storm_sky(); self.stacks = []; look = bool(self.gazing) and self.look_out()
-        if not look: self.p.draw(self.target, c, self.sun, self.hover if w.kind[self.hover] == 1 or c.height < .6 else 0, self.pick, pl, self.set["names"], self.set["night"]); self.cities(); self.look_ == 5 and self.halls_there()
-        if self.stage == "play" and not look: self.tab in FULLTABS or self.heavens(); self.troops()
+        self.p.sky = self.storm_sky(); self.stacks = []; self.round = []; self.plate = None; look = bool(self.gazing) and self.look_out(); out = self.here >= 0
+        if out: self.far_draw(); self.flight or self.stage == "play" and self.tab in FULLTABS or self.far_labels()
+        elif not look: self.p.draw(self.target, c, self.sun, self.hover if w.kind[self.hover] == 1 or c.height < .6 else 0, self.pick, pl, self.set["names"], self.set["night"]); self.cities(); self.look_ == 5 and self.halls_there()
+        if self.stage == "play" and not look and not out and not self.flight: self.tab in FULLTABS or self.heavens(); self.troops()
         if look: self.look_sheet(); self.bars(); self.questions()
         elif self.stage == "pick": (self.lobby_sheet() if self.lobby else (self.start_panel(), self.card()))
         elif self.sim.talk: self.bars(); self.newsfeed(); self.peace()
         elif self.tab in FULLTABS: self.research() if self.tab == "Research" else self.focus_tree(); self.bars(); self.questions()
-        else: self.panel(); self.sheets(); (self.friends_sheet() if self.net else self.doors_sheet()) if self.friends else self.brigades(); m = self.sim; self.admin and self.boss and not m.fallen and self.admin_sheet(); self.bars(); m.fallen or self.cards(); self.newsfeed()
-        modes = () if look or self.stage == "play" and self.tab in FULLTABS else MODES if self.stage == "play" else MODES[:3]; bw, bh = 108 * k, 40 * k; x = c.w - 20 * k - bw * len(modes); y = c.h - 20 * k - bh; modes and ui.box(x, y, bw * len(modes), bh, PANEL, .95)
-        if self.look_ >= 3 and self.stage == "play" and modes:       # what the colours of this map mean
+        else: (self.tab or self.far_panel()) if out else self.panel(); self.sheets(); (self.friends_sheet() if self.net else self.doors_sheet()) if self.friends else self.brigades(); m = self.sim; self.admin and self.boss and not m.fallen and self.admin_sheet(); self.bars(); m.fallen or out or self.cards(); self.newsfeed()
+        modes = FARMODES if out and self.tab not in FULLTABS else () if look or self.stage == "play" and self.tab in FULLTABS else MODES if self.stage == "play" else MODES[:3]; bw, bh = 108 * k, 40 * k; x = c.w - 20 * k - bw * len(modes); y = c.h - 20 * k - bh; modes and ui.box(x, y, bw * len(modes), bh, PANEL, .95)
+        top = y - 6 * k
+        if out and self.farlook and modes: top = y - 48 * k; ui.box(x, top, bw * 4, 36 * k, PANEL, .95); [(ui.box(x + (12 + j * 105) * k, top + 12 * k, 12 * k, 12 * k, GIFTCOL[self.farlook - 1][j]), ui.text(t, x + (30 + j * 105) * k, top + 8 * k, 15, INK)) for j, t in enumerate(STRONG)]
+        if self.look_ >= 3 and self.stage == "play" and modes and not out:       # what the colours of this map mean
             key = list(GOVS) if self.look_ == 4 else [*CONTINENTS, ("On its own", LONECOL), ("No data center", (52, 58, 66))] if self.look_ == 5 else [("War", WARCOL), *((t, FEEL[i]) for i, t in enumerate(("Edge of war", "Hostile", "Cold", "Neutral", "Friendly", "Close"))), ("Ally", ALLYCOL)]; lw = bw * len(modes) / 4; lh = 24 * k; top = y - 12 * k - lh * 2 - 12 * k; ui.box(x, top, bw * len(modes), lh * 2 + 12 * k, PANEL, .95)
             for i, (t, col) in enumerate(key): lx, ly = x + 10 * k + i % 4 * lw, top + 6 * k + i // 4 * lh; ui.box(lx, ly + 6 * k, 12 * k, 12 * k, col); ui.text(t, lx + 18 * k, ly + 3 * k, 15, INK)
-        for i, m in enumerate(modes): self.button(m, x + i * bw, y, bw, bh, lambda i=i: self.mode(i), i == self.look_)
+        for i, m in enumerate(modes): self.button(m, x + i * bw, y, bw, bh, lambda i=i: self.mode(i), i == (self.farlook if out else self.look_))
+        self.stage == "play" and modes and not self.sim.talk and self.globes(c.w - 20 * k, top - 6 * k)
         line = self.note[0] if self.time < self.note[1] else "" if self.adverts or look else self.hint()
         low = 72 * k if self.stage == "play" and not self.sim.talk and not self.sim.fallen else 0
         if line: ui.text(line, c.w / 2, c.h - 52 * k - low, 18, INK, side=.5, halo=.9)
         if self.stage == "play" and self.net: self.net_marks()
         if UPDATE_STATE["latest"]: ui.text(f"Version {UPDATE_STATE['latest']} is out. Close the game and start it again to update.", c.w / 2, 18 * k, 18, BRASS, side=.5, halo=.9)
-        look or self.stage == "play" and self.tab in FULLTABS or self.tip()
+        look or self.stage == "play" and self.tab in FULLTABS or (self.far_tip() if out else self.flight or self.tip())
         if self.menu:
             ui.box(0, 0, c.w, c.h, (4, 6, 9), .55); self.hot.append(((0, 0, c.w, c.h), lambda: setattr(self, "menu", False))); play = self.stage == "play"
             items = [("Watch the world" if play and self.sim.fallen else "Keep playing" if play else "Back", lambda: setattr(self, "menu", False)), (f"Names on the map: {'on' if self.set['names'] else 'off'}", lambda: self.flip("names")), (f"Day and night: {'on' if self.set['night'] else 'off'}", lambda: self.flip("night")), (f"Windows for big news: {'on' if self.set['papers'] else 'off'}", lambda: self.flip("papers")), ("Leave full screen" if self.set["full"] else "Full screen", lambda: setattr(self, "want_full", not self.set["full"]))]
@@ -4837,7 +5602,8 @@ class Game:
             W, h = 320 * k, 46 * k; x, y = (c.w - W) / 2, (c.h - h * len(items) - 70 * k) / 2; ui.box(x, y, W, h * len(items) + (106 if play and self.sim.fallen else 90) * k, PANEL, .97); ui.text(TITLE, c.w / 2, y + 10 * k, 38, INK, "title", side=.5); y += 74 * k
             if play and self.sim.fallen: ui.text(f"{self.w.countries[self.country]['name']} has fallen", c.w / 2, y - 14 * k, 19, RED, True, side=.5); y += 20 * k
             for t, f in items: self.button(t, x + 10 * k, y, W - 20 * k, h, f); y += h
-        self.p.draw_ui(ui, c)
+        if self.plate: x, y, w, h = self.plate; self.target.clear(*(v / 255 for v in PANEL), 1., viewport=(x, c.h - y - h, w, h))          # under the letters, so that hints lie on top of it
+        [self.balls.draw(self.target, (c.w, c.h), *q) for q in self.round]; self.target.use(); self.p.draw_ui(ui, c)
     def let_in(self):
         if not clean_name(self.texts.get("name", "")): self.say("First write your name, so your friends know who you are"); self.field = "name"; return
         self.set["name"] = clean_name(self.texts["name"]); save_settings(self.set); self.field = None; self.open_doors()
@@ -4882,6 +5648,7 @@ class Game:
     def hint(self):
         if self.stage != "play" or self.tab in FULLTABS: return ""
         if self.sim.talk: return "Click the states you want to keep"
+        if self.here >= 0 or self.flight: return ""
         if self.aim == "line": return "Drag along the border this army should hold, or click the country behind it. Right-click to cancel"
         if self.aim == "goal": return "Click the place this army should take, or drag a line it should reach. Right-click to cancel"
         if self.plan is not None: return f"Click {'a province' if self.plan == 5 else 'one of your states'} to build {thing(self.plan)} there" if self.plan != 2 else "Click one of your states that has oil"          # air defence is for a whole state too
@@ -5061,8 +5828,8 @@ class Game:
         m, w, c, k, me = self.sim, self.w, self.cam, self.ui.k, self.country
         m.asks[:] = m.live_asks()
         if not m.asks or self.menu or m.talk or m.fallen: self.newspaper(); return
-        q = m.asks[0]; who = q["who"]; name = m.name(who); s = Sheet(self, (c.w - 440 * k) / 2, 96 * k, 440); first = lambda yes, f=None: (q in m.asks and self.do("answer", q["kind"], q["who"], yes, then=lambda r: (r and self.say(r + "."), self.after())), q in m.asks and m.asks.remove(q), f and f()); done = lambda f=None: first(False, f)          # guests take the question away at once, the host hears the answer a moment later
-        pic = {"call": "war", "war": "war", "follow": "war", "threat": "border", "pact": "alliance", "enter": "alliance", "invite": "alliance", "ceasefire": "handshake", "freedom": "puppet", "atomstart": "programme", "atomstop": "programme", "atomhit": "intercept" if q.get("stopped") else "atomhit", "orbit": "homeup", "orbitin": "homeup", "lost": "puppet" if q.get("boss") else "whiteflag"}.get(q["kind"], q["kind"]); s.news(pic)
+        q = m.asks[0]; who = q["who"]; name = m.name(who) if q["kind"] != "colony" else ""; s = Sheet(self, (c.w - 440 * k) / 2, 96 * k, 440); first = lambda yes, f=None: (q in m.asks and self.do("answer", q["kind"], q["who"], yes, then=lambda r: (r and self.say(r + "."), self.after())), q in m.asks and m.asks.remove(q), f and f()); done = lambda f=None: first(False, f)          # guests take the question away at once, the host hears the answer a moment later
+        pic = {"colony": "ask" + (FAR[m.base_of(who)["w"]] if q["kind"] == "colony" else ""), "call": "war", "war": "war", "follow": "war", "threat": "border", "pact": "alliance", "enter": "alliance", "invite": "alliance", "ceasefire": "handshake", "freedom": "puppet", "atomstart": "programme", "atomstop": "programme", "atomhit": "intercept" if q.get("stopped") else "atomhit", "orbit": "homeup", "orbitin": "homeup", "lost": "puppet" if q.get("boss") else "whiteflag"}.get(q["kind"], q["kind"]); s.news(pic)
         if q["kind"] == "ceasefire":
             v = m.war_of(me, who); s.title(f"{name} offers a ceasefire", w.countries[who]["tag"]); s.para("Everyone would keep the land they hold now." + self.alone(v)); s.gap(); s.buttons([("Accept", lambda: first(True), True), ("Refuse", lambda: first(False), False)])
         elif q["kind"] == "call":
@@ -5087,6 +5854,8 @@ class Game:
         elif q["kind"] in ("orbit", "orbitin"):
             h = m.house_of(who if q["kind"] == "orbit" else me); n = len(h["who"]); v = m.keep_price(h) * n; labs = m.works(h); s.title(f"{name} invites you into space" if q["kind"] == "orbit" else f"{name} wants to come on board", w.countries[who]["tag"]); s.para(f"You could be a partner of {h['name']}: you share the costs, and everything the laboratories find." if q["kind"] == "orbit" else f"They want to be a partner of {h['name']}. They would share the costs, and everything the laboratories find."); s.row("Relations", *self.feel(who)); s.row("Partners", str(n))
             s.row("Costs you", f"${v / (n + 1):.1f} m a day" + (f" instead of ${v / n:.1f} m" if q["kind"] == "orbitin" else "")); labs and q["kind"] == "orbit" and s.row("Brings you", f"research {.04 * min(5, labs):.0%} faster, support +1", GREEN); s.gap(); s.buttons([("Go on board" if q["kind"] == "orbit" else "Let them in", lambda: first(True), True), ("Refuse", lambda: first(False), False)])
+        elif q["kind"] == "colony":
+            b = m.base_of(who); w_ = b["w"]; f = m.free[w_]; s.title(f"{b['name']} wants to be free", w.countries[me]["tag"]); s.para(f"{b['pop']:.0f} people live there now, and many were born on {FARNAME[w_]}. They want to decide for themselves" + (f" and join {f['name']}." if f else ".")); s.para("If you let them go, they become a friend who trades with you. If you say no too often, they will leave in anger.", INK, 17); n = b["no"]; n and s.row("You said no", "once" if n == 1 else f"{n} times", RED, 150); s.row("Loyalty", f"{b['bond']:.0f}%", RED if b["bond"] < 30 else INK, 150); s.row("Costs and earnings", cash((lambda v: v["earn"] - v["cost"])(m.balance(b)), True) + " a day", INK, 150); s.gap(); s.buttons([("Let them go", lambda: first(True), True), ("Say no", lambda: first(False), False), ("Look at it", lambda: self.far_visit(w_, b["p"]), False)])
         elif q["kind"] == "freedom": s.title(f"{name} asks for freedom", w.countries[who]["tag"]); s.para("They are your puppet and want to govern themselves again. If you say yes, relations become better and the world trusts you more."); s.row("They pay you", f"{cash(-min(0, m.dues[who]))} a day"); s.gap(); s.buttons([("Set them free", lambda: first(True), True), ("Say no", lambda: first(False), False)])
         elif q["kind"] == "free": s.title(f"{name} breaks free", w.countries[who]["tag"]); s.para("They were your puppet, and now they want to govern themselves."); s.para("For one year, a war against them costs you only half as much trust.", INK, 17); s.row("Their army", m.army_words(me, who)); s.row("Your army", many(len(m.units(me)), "brigade")); s.gap(); s.buttons([("Let them go", lambda: done(), True), ("Show their country", lambda: done(lambda: self.about(who)), False)])
         elif q["kind"] == "follow": foe = m.name(q["foe"]); s.title(f"{foe} attacks your puppet {name}" if q["own"] else f"You follow {name} into a war", w.countries[who]["tag"]); s.para(f"You lead them, so you are at war with {foe} too." if q["own"] else f"You are their puppet, so you are at war with {foe} now."); s.gap(); s.buttons([("Armies to the front", lambda: first(True), True), ("Close", lambda: done(), False)])
@@ -5103,9 +5872,9 @@ class Game:
     def newspaper(self):                                   # what has happened in the world, one window at a time
         m, w, c, k, me = self.sim, self.w, self.cam, self.ui.k, self.country; old = [q for q in m.papers if m.t - q["t"] > 24 * 120 or not self.set["papers"]]; [self.put_away(q) for q in old]
         if not m.papers or self.menu or m.talk or m.fallen or self.tab in FULLTABS: return
-        q = m.papers[0]; what, a, b = q["what"], q["a"], q["b"]; A, B = m.name(a), m.name(b) if b else ""; tag = lambda x: w.countries[x]["tag"]; you = lambda x: "you" if x == me else m.name(x); who = [you(x) for x in q.get("who", ())]; place = q.get("p") or int(m.seat[a]); mine = b == me; s = Sheet(self, (c.w - 440 * k) / 2, 96 * k, 440); text, more = "", ""
+        q = m.papers[0]; what, a, b = q["what"], q["a"], q["b"]; A, B = m.name(a), m.name(b) if b else ""; tag = lambda x: w.countries[x]["tag"] if x < FREE else x; you = lambda x: "you" if x == me else m.name(x); who = [you(x) for x in q.get("who", ())]; place = q.get("p") or int(m.seat[a]); mine = b == me; s = Sheet(self, (c.w - 440 * k) / 2, 96 * k, 440); text, more = "", ""
         if what == "war": pic, flags, title = "war", (a, b), f"{A} attacks {B}"; text = (f"{many(q['n'], 'other country helps', 'other countries help')} {B}. " if q["n"] else f"Nobody helps {B}. ") + "The war has begun today."; more = f"{A} has {m.army_words(me, a)}, {B} has {m.army_words(me, b)}."
-        elif what == "capital": n = self.spot_name(place); pic, flags, title = "capital", (a, b), f"{n} has fallen"; text = f"{'Your soldiers' if mine else 'Soldiers of ' + B} stand in {'your capital' if a == me else 'the capital of ' + A}. The war goes on, but {'your' if a == me else 'its'} government had to flee."
+        elif what == "capital": n = self.spot_name(place); pic, flags, title = "capital", (a, b), f"{n} has fallen"; text = f"{'Your soldiers' if mine else 'Soldiers of ' + with_the(B)} stand in {'your capital' if a == me else 'the capital of ' + with_the(A)}. The war goes on, but {'your' if a == me else 'its'} government had to flee."
         elif what == "gone":
             pic, flags, title = "gone", (a, b), f"{'You take' if mine else B + ' takes'} all of {A}" if len(who) < 2 else f"{A} is divided"; text = f"{A} has lost the war and is no longer a country. " + (f"Its land goes to {listed(who)}." if len(who) > 1 else f"All its land belongs to {you(b)} now."); more = f"{folk(q['n'])} people live there."
         elif what == "joined": pic, flags, title = "gone", (a, b), f"{A} becomes a part of {'your country' if mine else B}"; text = f"{A} was a loyal puppet {'of yours' if mine else 'of ' + B} for years. Now both are one country, without a war."
@@ -5125,11 +5894,16 @@ class Game:
         elif what == "hunted": pic, flags, title = "hunted", (a, b), f"{'You shoot' if a == me else A + ' shoots'} down a satellite"; text = f"A missile has destroyed {'one of your satellites' if b == me else 'a satellite of ' + m.name(b)}. Nobody has ever done this in a war before."; more = "Thousands of pieces fly around the Earth now, and they hit whoever is in their way."
         elif what == "junk": pic, flags, title = "junk", (a,), "Too much debris in orbit"; text = "Every hit makes new pieces, and new pieces make new hits. Satellites of all countries break much sooner from now on."; more = "Fewer launches or tougher satellites help. Time does not."
         elif what == "fusion": pic, flags, title = "fusion", (a,), "You build a small sun" if a == me else f"{A} builds a small sun"; text = f"The first fusion plant of the world gives more power than it takes. All power plants in {'your country' if a == me else A} together make {TECHS[TECH['fusion']]['does']['watt']:.0%} more from now on."
+        elif what in ("moonhome", "marshome"):
+            i = int(what == "marshome"); n = FARNAME[i]; pic, flags, title = what, (a,), (f"People live on {n}" if q["first"] else f"You live on {n} now" if a == me else f"{A} lives on {n} too"); text = (f"Four people from {'your country' if a == me else A} have moved into {q['name']}. " + ("They are the first who stay." if q["first"] else "Others are there already.")); more = "It takes seven months to come home from there." if i else "From some windows they can see the Earth."
+        elif what == "basetaken": pic, flags, title = ("takenmoon", "takenmars")[q["w"]], (a, b) if b else (a, FREE + q["w"]), f"{'You take' if a == me else A + ' takes'} {q['name']}"; text = f"Soldiers have landed next to the base on {FARNAME[q['w']]} and have taken it from {'you' if b == me else q['old']}. The people there keep working, but they are not happy about it."
+        elif what == "newworld":
+            n = q["name"]; the = "The " if n.startswith("Republic") else ""; pic, flags, title = ("freemoon", "freemars")[q["w"]], (a, FREE + q["w"]), f"{the}{n} is a country of its own"; text = f"The people of {q['base']} on {FARNAME[q['w']]} govern themselves from now on. " + (f"{'You' if a == me else A} let them go, and they stay friends." if q["good"] else f"{'You' if a == me else A} said no too often, so they left in anger."); more = "For the first time a civilization has its home on another world."
         else: j = q["j"]; n = ABLE[q["n"] - 1][1]; n = n if n[:2] == "AI" else n.lower(); pic, flags, title = "ai", (a,) if j > 5 else (), f"{CONTINENTS[j][0] if j < 6 else A} has the first {n}"; text = "No other AI in the world can do this yet." + " Every country there with a data center uses it from today on." * (j < 6)
         s.news(pic, *[tag(x) for x in flags]); s.title(title); s.para(text, INK, 17); more and (s.gap(2), s.para(more)); s.gap(); go = lambda: self.put_away(q, lambda: (self.close_tab(), self.visit(place, .22)))
         up = next((h for h in m.homes if what == "homeup" and h["name"] == q["name"]), None)
         s.buttons([("Look at it", lambda: self.put_away(q, lambda: self.gaze_at(up["id"])), True) if up else ("Open research", lambda: self.put_away(q, lambda: self.open("Research")), True) if what in ("fusion", "astronaut") else ("Show me the place", go, True), ("Close", lambda: self.put_away(q), False)]); s.y -= 4 * k; s.put(day_text(START + timedelta(hours=q["t"])), s.l, s.y, 15, DIM); len(m.papers) > 1 and s.put(f"{len(m.papers) - 1} more news", s.r, s.y, 15, DIM, side=1); s.y += 18 * k; s.end()
-    def from_space(self): self.close_tab(); self.trip = [0., (self.cam.lat, self.cam.lon, self.cam.height), (46, self.cam.lon, 1.9)]; self.anchor = None; self.spin[:] = 0
+    def from_space(self): self.close_tab(); self.to_earth(); self.trip = [0., (self.cam.lat, self.cam.lon, self.cam.height), (46, self.cam.lon, 1.9)]; self.anchor = None; self.spin[:] = 0
     def alone(self, q): a = q["a"] if self.country in q["a"] else q["d"]; return "" if a[0] == self.country else f" {self.sim.name(a[0])} would fight on without you."
     def about(self, c): self.close_tab(); self.tab = "World"; self.askwar = 0; self.answer = ""; self.pick = int(self.sim.seat[c]); self.visit(self.pick, .3)
     def feel(self, c):                                     # how a country feels about you, in words and with a colour
@@ -5152,6 +5926,8 @@ class Game:
     def sign(self): self.do("sign", then=lambda r: self.after())
     def visit(self, p, h=.16):
         self.gazing = 0
+        if p < 0: self.far_visit(*far_at(p)); return
+        if self.here >= 0 and p: self.go_world(-1, lambda: self.visit(p, h)); return
         if p: v = self.sim.vec[p]; la, lo = latlon(v); self.trip = [0., (self.cam.lat, self.cam.lon, self.cam.height), (la, lo, h if h > .16 else min(self.cam.height, h))]; self.anchor = None; self.spin[:] = 0
     def brigades(self):                                    # the chosen army or brigades, under the clock
         if self.stage != "play" or not (self.sel or self.lead): return
@@ -5406,13 +6182,15 @@ class Game:
     def research(self):
         m, ui, k, c, me = self.sim, self.ui, self.ui.k, self.cam, self.country; x0, y0, x1, y1 = (round(v) for v in (20 * k, 132 * k, c.w - 20 * k, c.h - 20 * k)); ax = round(x1 - 380 * k); ui.box(x0, y0, x1 - x0, y1 - y0, PANEL); self.hot.append(((x0, y0, x1 - x0, y1 - y0), None)); self.hot.append(((x0, y0, ax - x0, y1 - y0), self.grab))
         if self.laid != ("lab", ax - x0, y1 - y0): self.laid = ("lab", ax - x0, y1 - y0); self.p.lay_picture(ui, self.laid[1:])
-        ui.four(x0, y0, ax, y1, 6, 6, 7, 7, 1, 1, 1, 1); left = round(130 * k); room = ax - x0 - left - 14 * k; pw = max(186 * k, min(236 * k, room / len(RISE))); cw = round(pw - 27 * k); pic = round(cw * .43); ch = round(pic + 46 * k); ph = max(ch + 22 * k, min(ch + 44 * k, (y1 - y0 - 12 * k) / 6)); far = max(0, pw * len(RISE) - room), max(0, ph * 6 + 12 * k - (y1 - y0))
-        self.roam = (min(far[0], max(0, self.roam[0])), min(far[1], max(0, self.roam[1]))); ox, oy = x0 + left - self.roam[0], y0 + 6 * k + max(0, (y1 - y0 - 12 * k - ph * 6) / 2) - self.roam[1]; at = [(round(ox + f["col"] * pw + 13 * k), round(oy + f["row"] * ph + (ph - ch) / 2)) for f in TECHS]; pace = float(m.paces()[me]); run = {q[0]: q for q in m.study_.get(me, ())}; mx, my = self.mouse; free = x0 + left <= mx < ax and y0 <= my < y1 and not self.grabbed; dark = (9, 11, 14); see = TECH.get(self.probe, -1); T = m.tech[me]
+        ui.four(x0, y0, ax, y1, 6, 6, 7, 7, 1, 1, 1, 1); left = round(130 * k); room = ax - x0 - left - 14 * k; pw = max(186 * k, min(236 * k, room / len(RISE))); cw = round(pw - 27 * k); ph = max(122 * k, min(cw * .43 + 90 * k, (y1 - y0 - 12 * k) / 7)); ch = round(min(cw * .43 + 46 * k, ph - 14 * k)); pic = round(ch - 46 * k); far = max(0, pw * len(RISE) - room), max(0, ph * 7 + 12 * k - (y1 - y0))
+        self.roam = (min(far[0], max(0, self.roam[0])), min(far[1], max(0, self.roam[1]))); ox, oy = x0 + left - self.roam[0], y0 + 6 * k + max(0, (y1 - y0 - 12 * k - ph * 7) / 2) - self.roam[1]; at = [(round(ox + f["col"] * pw + 13 * k), round(oy + f["row"] * ph + (ph - ch) / 2)) for f in TECHS]; pace = float(m.paces()[me]); run = {q[0]: q for q in m.study_.get(me, ())}; mx, my = self.mouse; free = x0 + left <= mx < ax and y0 <= my < y1 and not self.grabbed; dark = (9, 11, 14); see = TECH.get(self.probe, -1); T = m.tech[me]
         def draw():
             t, e = max(2, round(2.5 * k)), max(1, round(k)); lines = [[], [], []]
             for j, f in enumerate(TECHS):
                 for a in f["needs"]:
-                    i = TECH[a]; X, Y, X2, Y2 = at[i][0] + cw, at[i][1] + ch / 2, at[j][0], at[j][1] + ch / 2; Y, Y2 = round(Y - t / 2), round(Y2 - t / 2); a1 = round(X + 13 * k); b1 = round(X2 - 13 * k); mid = round(at[j][1] - (ph - ch) / 2); L = lines[2 if see in (i, j) else 1 if T[i] else 0]
+                    i = TECH[a]
+                    if TECHS[i]["field"] != f["field"]: continue          # the card on the right says it in words
+                    X, Y, X2, Y2 = at[i][0] + cw, at[i][1] + ch / 2, at[j][0], at[j][1] + ch / 2; Y, Y2 = round(Y - t / 2), round(Y2 - t / 2); a1 = round(X + 13 * k); b1 = round(X2 - 13 * k); mid = round(at[j][1] - (ph - ch) / 2); L = lines[2 if see in (i, j) else 1 if T[i] else 0]
                     if Y == Y2: L.append((X, Y, X2 - X, t))
                     elif f["col"] == TECHS[i]["col"] + 1: L += [(X, Y, a1 - X, t), (a1, min(Y, Y2), t, abs(Y2 - Y) + t), (a1, Y2, X2 - a1, t)]
                     else: L += [(X, Y, a1 - X, t), (a1, min(Y, mid), t, abs(mid - Y) + t), (a1, mid, b1 - a1 + t, t), (b1, min(mid, Y2), t, abs(Y2 - mid) + t), (b1, Y2, X2 - b1, t)]
@@ -5433,7 +6211,7 @@ class Game:
             if u > a and v > b: self.hot.append(((a, b, u - a, v - b), lambda j=j: self.grab(TECHS[j]["id"])))
         def lanes():
             for r, name in enumerate(FIELDS):
-                n = [j for j, f in enumerate(TECHS) if f["field"] == r]; Y = oy + r * ph + 4 * k; h = ph * (1 + (r == 4)) - 8 * k; ui.box(x0 + 8 * k, Y, left - 14 * k, h, dark, .9); y = Y + h / 2 - 25 * k; ui.text(name, x0 + 20 * k, y, 20, INK, True); ui.text(f"{int(T[n].sum())} of {len(n)}", x0 + 20 * k, y + 26 * k, 16, DIM)
+                n = [j for j, f in enumerate(TECHS) if f["field"] == r]; R = {f["row"] for f in TECHS if f["field"] == r}; Y = oy + min(R) * ph + 4 * k; h = ph * len(R) - 8 * k; ui.box(x0 + 8 * k, Y, left - 14 * k, h, dark, .9); y = Y + h / 2 - 25 * k; ui.text(name, x0 + 20 * k, y, 20, INK, True); ui.text(f"{int(T[n].sum())} of {len(n)}", x0 + 20 * k, y + 26 * k, 16, DIM)
         ui.inside(x0, y0, x0 + left, y1, lanes); far[0] and ui.text("Drag to see the rest", ax - 16 * k, y1 - 28 * k, 16, INK, side=1, halo=.9); self.study_card(Sheet(self, ax + k, y0, 379), pace, run); ui.box(ax, y0, max(1, k), y1 - y0, LINE)
     def study_card(self, s, pace, run):
         m, k, me = self.sim, self.ui.k, self.country; j = TECH.get(self.probe, -1); labs = m.labs(me)
@@ -5457,7 +6235,7 @@ class Game:
     def space_sheet(self, s):
         m, k, me, w = self.sim, self.ui.k, self.country, self.w
         if self.cam.h / k > 960: s.picture("station" if self.orbitpage else "eyesat", 104)
-        s.title("Space"); s.buttons([(a, lambda i=i: setattr(self, "orbitpage", i), self.orbitpage == i) for i, a in enumerate(("Satellites", "Space stations"))])
+        s.title("Space"); s.buttons([(a, lambda i=i: setattr(self, "orbitpage", i), self.orbitpage == i) for i, a in enumerate(("Satellites", "Space stations"))] + [("Moon, Mars", lambda: self.go_world(MARS if self.here == MOON else MOON), False)])
         if self.orbitpage: return self.home_page(s)
         S = m.sats[me]; heavy = self.heavy and bool(m.host_for(me, True)); h = m.host_for(me, heavy); n = 3 if heavy else 1; s.head("Send a rocket")
         if h is None and not m.pads_of(me): s.para(("You can build a launch site of your own in the Build panel." if m.tech[me, TECH["rockets"]] else "First research “Small rockets” or “Eyes in orbit”.") + " Friends with a launch site also carry your satellites, from relations of 5 on.", INK, 17); s.gap(4)
@@ -5467,7 +6245,7 @@ class Game:
         if h: s.gap(4); s.para(f"It starts from {m.pad_spot(h[1])[0]}{'' if h[0] == me else ', ' + m.name(h[0])}, after {many(m.pad_days(me, h[0]), 'day')}. {m.risk(me, h[0]):.0%} of the rockets fail; every start teaches your engineers something.")
         mine = [q for q in m.flights if q[0] == me]
         if mine: s.head("On the launch pad")
-        for q in mine[:5]: s.sum(PARTS[q[1] - 10] if q[1] >= 10 else many(q[2], SATS[q[1]]), f"{m.pad_spot(q[5])[0]}, {many(sum(v[3] for v in m.flights[:m.flights.index(q) + 1] if v[5] == q[5]), 'day')}")
+        for q in mine[:5]: s.sum(m.cargo(q[1]).capitalize() + f" for {FARNAME[q[8] // FARMANY]}" if q[1] >= ROBOT else PARTS[q[1] - 10] if q[1] >= 10 else many(q[2], SATS[q[1]]), f"{m.pad_spot(q[5])[0]}, {many(sum(v[3] for v in m.flights[:m.flights.index(q) + 1] if v[5] == q[5]), 'day')}")
         len(mine) > 5 and s.para(f"and {len(mine) - 5} more"); s = Sheet(self, s.x + s.W + 8 * k, s.y0, 379); g = [b for b in m.gaze.get(me, []) if m.exists[b]]; s.title("What you see"); s.para("You always see armies near your own land, near your soldiers and near your friends. Everybody else’s are hidden until a satellite looks at them.")
         s.head(f"Your eyes watch {len(g)} of {int(S[EYE])}" if S[EYE] else "You have no eyes in orbit"); room = max(4, min(12, int((self.cam.h - s.y - 470 * k) / (29 * k))))
         for b in g[:room]: y = s.y; s.ops.append(lambda y=y, b=b: self.ui.flag(w.countries[b]["tag"], s.l, y + 2 * k, 30 * k, 20 * k)); s.put(m.name(b), s.l + 40 * k, y, 17, RED if m.war[me, b] else INK); s.put(self.ui.cut(m.army_words(me, b), 16, 120 * k), s.r - 34 * k, y, 16, DIM, side=1); s.small("×", s.r - 24 * k, y, 24 * k, lambda b=b: self.do("look_at", b, False), h=23); s.y += 29 * k
@@ -5511,7 +6289,7 @@ class Game:
         if able or own:
             for i, t in enumerate((f"with free ports for {PORTS} other parts", "power for two laboratories and three people", "makes the research of all partners faster", "room for three people")): why = m.why_not_start(me, i + 10, True); v = PARTCOST[i] + (m.ride_price(me, ride[0], True) if ride else RIDE[1]); s.option(PARTS[i] + (f", {way[i]} on the way" if way[i] else ""), why if why and not why.startswith("Not enough") else t, False, lambda i=i: self.launch(i + 10, True), cash(v), dim=bool(why))
         s is not first and s.end()
-    def gaze_at(self, i): self.gazing, self.gazed, self.gazestart, self.turned, self.nearer = i, 0., None, [.75, .27], 1.; self.trip = self.anchor = None; self.spin[:] = 0
+    def gaze_at(self, i): self.to_earth(); self.gazing, self.gazed, self.gazestart, self.turned, self.nearer = i, 0., None, [.75, .27], 1.; self.trip = self.anchor = None; self.spin[:] = 0
     gazing, gazed = 0, 0.                                  # the station you look at, and for how long
     # ---- what flies around the Earth and what takes off from it
     flying, liftoffs, risen, pathkey = None, [], None, None          # the paths of all satellites, rockets on their way (place, kind, went well, heavy, whose, seconds), and the last start that was seen
@@ -5797,6 +6575,7 @@ def main():
                 elif game.stage == "play" and not game.menu and e.key == K.K_F10: game.open(TABS[8])
                 elif game.stage == "play" and not game.menu and e.key in (K.K_r, K.K_F12): game.open("Research" if e.key == K.K_r else "Space")
                 elif game.stage == "play" and not game.menu and not game.sim.talk and e.key == K.K_h: game.go_home()
+                elif game.stage == "play" and not game.menu and e.key == K.K_m: game.go_world((game.here + 2) % 3 - 1)
                 elif e.key == K.K_F11: game.want_full = not game.set["full"]
         if game.want_full is not None: f, game.want_full = game.want_full, None; game.set["full"] = f; game.resize(*open_window(f)); save_settings(game.set)
         held = pygame.key.get_pressed(); game.step(dt, [n for k, n in arrows.items() if held[k] and (game.stage == "play" or k in (K.K_LEFT, K.K_RIGHT, K.K_UP, K.K_DOWN))] if not game.menu and not game.field else []); game.frame(); pygame.display.flip()
@@ -5810,7 +6589,7 @@ def selftest(part=None):                                  # part: "map", "war", 
     global SAVES; import tempfile; SAVES = tempfile.mkdtemp()                # never touches real saves
     size = (1920, 1080); bad = []; t = time.time(); ctx, fbo = headless(size); ctx.error; g = Game(ctx, size, fbo); g.key = None; w = g.w; print(f"loading {time.time() - t:.1f} s, graphics card {ctx.info['GL_RENDERER']}")
     def check(ok, what): print(("ok    " if ok else "WRONG ") + what); ok or bad.append(what)
-    if part in ("war", "peace", "army", "focus", "rule", "race", "pact", "storm", "admin", "sea", "sky", "nuclear", "news", "together", "research", "space"): dict(research=studytest, space=spacetest, news=newstest, sea=seatest, sky=skytest, nuclear=atomtest, together=togethertest, admin=admintest, storm=stormtest, pact=pacttest, war=simtest, peace=politest, army=armytest, focus=focustest, rule=ruletest, race=racetest)[part](g, check, {c["name"]: i for i, c in enumerate(w.countries)}, ctx); check(ctx.error == "GL_NO_ERROR", "no graphics error"); print("ALL GOOD" if not bad else f"{len(bad)} WRONG"); return not bad
+    if part in ("war", "peace", "army", "focus", "rule", "race", "pact", "storm", "admin", "sea", "sky", "nuclear", "news", "together", "research", "space", "worlds"): dict(worlds=worldstest, research=studytest, space=spacetest, news=newstest, sea=seatest, sky=skytest, nuclear=atomtest, together=togethertest, admin=admintest, storm=stormtest, pact=pacttest, war=simtest, peace=politest, army=armytest, focus=focustest, rule=ruletest, race=racetest)[part](g, check, {c["name"]: i for i, c in enumerate(w.countries)}, ctx); check(ctx.error == "GL_NO_ERROR", "no graphics error"); print("ALL GOOD" if not bad else f"{len(bad)} WRONG"); return not bad
     check(ctx.error == "GL_NO_ERROR", "no graphics error while loading"); lead = {w.countries[w.owner[c[5]]]["name"]: c[0] for c in w.cities if c[4]}; check(sum(c[4] for c in w.cities) == len(lead) and (lead["South Africa"], lead["Tanzania"], lead["Burundi"], lead["Bolivia"], lead["Hungary"]) == ("Pretoria", "Dodoma", "Gitega", "Sucre", "Budapest"), f"one right capital each for {len(lead)} countries"); cnt = np.bincount(w.map[::2, ::2].ravel(), minlength=w.n)
     check(int(w.map.min()) >= 1 and int(w.map.max()) < w.n, f"every pixel belongs to a province ({w.land} land, {w.sea} sea, {len(w.lakes)} lakes)")
     seen = np.unique(w.map); check(len(seen) == w.n - 1, "every province is somewhere on the map"); check(abs(w.area[1:].sum() / (4 * math.pi * w.radius ** 2) - 1) < 1e-3, "the provinces add up to the whole planet")
@@ -6252,7 +7031,7 @@ def togethertest(g, check, ids, ctx):                     # several players on t
     g.clock.paused, g.clock.speed = False, 3; size = [(b.size, b.line.got) for b in bots]; days = m.t; t = time.time(); worst = worst2 = 0
     while time.time() - t < 9: q = time.perf_counter(); g.step(1 / 60); q2 = time.perf_counter(); worst = max(worst, q2 - q); h.step(1 / 60); worst2 = max(worst2, time.perf_counter() - q2); [b.step() for b in bots]; time.sleep(max(0, 1 / 60 - (time.perf_counter() - q)))
     rate = max((b.line.got - q[1]) * 8 / 9e6 for b, q in zip(bots, size)); check(rate < 1.2, f"at speed 4 every friend needs {rate:.2f} Mbit/s, {(m.t - days) / 24:.0f} days went by"); check(worst < .1 and worst2 < .1, f"the longest step of the host took {worst * 1000:.0f} ms, of the friend {worst2 * 1000:.0f} ms"); g.clock.paused = True; same("with eight players", ("Economy", "Army", "World"))
-    b = bots.pop(0); b.s.close(); check(wait(lambda: len(m.seats) == 7), "somebody loses the connection") and None; check(not m.human[fr] and fr in m.away and any("Bot0" in q[1] for q in g.net.chats), "the computer leads that country, and all are told"); b = Bot("Bot0"); bots.append(b); wait(lambda: b.last("welcome")); check([q for q in (b.last("people") or dict(away=[]))["away"] if q[1] == fr] != [] or wait(lambda: any(q[1] == fr for q in b.last("people")["away"]), 2), "whoever comes back sees the old country"); b.line.tell("sit", c=int(fr)); check(wait(lambda: m.human[fr]) and fr not in m.away, "and can lead it again")
+    b = bots.pop(0); b.s.close(); check(wait(lambda: len(m.seats) == 7), "somebody loses the connection") and None; check(not m.human[fr] and fr in m.away and any("Bot0" in q[1] for q in g.net.chats), "the computer leads that country, and all are told"); b = Bot("Bot0"); bots.append(b); wait(lambda: b.last("welcome")); check([q for q in (b.last("people") or dict(away=[]))["away"] if q[1] == fr] != [] or wait(lambda: any(q[1] == fr for q in (b.last("people") or dict(away=[]))["away"]), 2), "whoever comes back sees the old country"); b.line.tell("sit", c=int(fr)); check(wait(lambda: m.human[fr]) and fr not in m.away, "and can lead it again")
     g.net.kick("Bot3"); check(wait(lambda: any(q.last("bye") for q in bots)), "the host can remove a player"); bots[:] = [q for q in bots if not q.last("bye")]
     # ---- war between players, and peace talks
     g.do("quit_bloc"); wait(lambda: not n.bloc(hu)); m.pact[hu, de] = m.pact[de, hu] = False; m.truce.clear(); g.do("attack", de); check(m.war[hu, de] and wait(lambda: n.war[de, hu]), "players can fight each other"); same("at war", ("World",)); h.do("offer", hu); check(wait(lambda: any(q["kind"] == "ceasefire" for q in m.at.asks)), "a ceasefire is the decision of the other player"); g.frame(); g.do("answer", "ceasefire", de, True); check(not m.war[hu, de] and wait(lambda: not n.war[de, hu]), "and ends the war")
@@ -6399,7 +7178,7 @@ def atomtest(g, check, ids, ctx):                          # nuclear weapons: ha
     ages = m.poison[p]; [setattr(m, "t", m.t + 24) or m.mend() for _ in range(365 * 3)]; check(.4 < m.poison[p] / ages < .9, f"after three years {m.poison[p] / ages:.0%} of the damage is still there"); g.key = b"x"; g.adminpage = 2; g.pick = int(m.seat[fr]); g.admin = True; g.frame(); check(press(g, "+5") and m.bombs[fr] == 5 and press(g, "Use them any time") and int(fr) in m.loose and press(g, "None") and m.bombs[fr] == 0 and press(g, "Normal rules") and int(fr) not in m.loose, "the admin menu gives and takes them"); g.key = None; g.admin = False; g.adminpage = 0; g.pick = 0
     for size in ((1280, 720), (1920, 1080)):
         g.resize(*size); T = []
-        for page in (0, 1, 2): g.open("Sea and sky"); g.page = page; g.frame(); T.append(max(r[1] + r[3] for r, f in g.hot if f is None)); g.close_tab()
+        for page in (0, 1, 2): g.open("Sea and sky"); g.page = page; g.frame(); T.append(max(r[1] + r[3] for r, f in g.hot if f is None and r[0] < size[0] / 2)); g.close_tab()
         check(max(T) < size[1] - 76 * g.ui.k, f"the panel fits on {size[0]} × {size[1]} ({[round(v) for v in T]})")
     g.resize(1920, 1080)
 def said(g, words):                                         # are these words on the screen?
@@ -6409,7 +7188,7 @@ def said(g, words):                                         # are these words on
 def newstest(g, check, ids, ctx):                          # windows for big news
     w, de, pl, ru, fr, hu, au, us, bi, rw = g.w, *(ids[q] for q in ("Germany", "Poland", "Russia", "France", "Hungary", "Austria", "United States", "Burundi", "Rwanda")); town = {c[0]: c[5] for c in w.cities}; m = a_world(g, de); only(m); m.pact[:] = m.guard[:] = False; got = lambda: [q["what"] for q in m.papers]
     def last(what, *who): q = m.papers[-1] if m.papers else {}; ok = q.get("what") == what and (q["a"], q["b"])[:len(who)] == who; m.papers = []; m.asks.clear(); return ok
-    need_ = {"war", "border", "capital", "whiteflag", "handshake", "gone", "puppet", "free", "alliance", "uprising", "atomready", "atomhit", "intercept", "ai", "storm", "nato", "shell", "vote", "programme", "satellite", "astronaut", "homeup", "homefall", "hunted", "junk", "fusion"}; check(need_ == set(g.ui.newsnr), "every picture is there"); m.papers = []
+    need_ = {"war", "border", "capital", "whiteflag", "handshake", "gone", "puppet", "free", "alliance", "uprising", "atomready", "atomhit", "intercept", "ai", "storm", "nato", "shell", "vote", "programme", "satellite", "astronaut", "homeup", "homefall", "hunted", "junk", "fusion", "moonhome", "marshome", "takenmoon", "takenmars", "freemoon", "freemars", "askmoon", "askmars"}; check(need_ == set(g.ui.newsnr), "every picture is there"); m.papers = []
     m.declare(rw, bi); check(not got(), "a war far away between small countries opens no window"); m.declare(fr, pl); check(last("war", fr, pl), "France attacks your neighbour Poland: you get the news"); m.declare(de, au); check(not got(), "your own war needs no news"); m.ceasefire(m.war_of(de, au)); check(not got(), "and your own ceasefire neither")
     p = int(m.seat[pl]); m.take(p, fr); a = last("capital", pl, fr); m.take(p, pl); m.take(p, fr); check(a and not got(), "Warsaw falls: one window, and none when it falls again in the same war"); st = lambda c: np.unique(w.state[m.land_of(c)]).tolist(); v = m.war_of(fr, pl)
     m.ceasefire(v); check(last("truce", fr, pl), "both stop fighting"); m.settle(pl, {fr: set(st(pl)[:2])}, fr, {fr}); check(last("beaten", pl, fr), "Poland loses two states"); m.settle(pl, {}, fr, {fr}, boss=fr); check(last("puppet", pl, fr), "Poland becomes a puppet"); m.break_free(pl); check(last("free", pl, fr), "and breaks free"); q = m.war_of(fr, pl); q and m.ceasefire(q); m.papers = []; m.asks.clear()
@@ -6509,6 +7288,78 @@ def spacetest(g, check, ids, ctx):                         # rockets, satellites
         for page in (0, 1):
             for c in (0, ru): g.open("Space"); g.orbitpage = page; g.pick = int(m.seat[c]) if c else 0; g.frame(); g.close_tab()
     g.resize(1920, 1080); check(ctx.error == "GL_NO_ERROR", "it can be drawn in every size")
+def worldstest(g, check, ids, ctx):                        # the Moon and Mars: robots, bases, freedom, soldiers, saves, and what the screen shows
+    def fly(f=lambda: g.flight):                           # until the ship is there, however long the pictures take
+        end = time.time() + 60
+        while f() and time.time() < end: g.step(.05); g.frame(); time.sleep(.01)
+    w, de, us, cn, hu, ru = g.w, *(ids[q] for q in ("Germany", "United States", "China", "Hungary", "Russia")); T = TECH; L = [far(i) for i in (0, 1)]
+    for i, W in enumerate(L): check(len(np.unique(W.map)) == W.n - 1 and all(W.next[p] for p in range(1, W.n)) and len(W.gifts) == len(W.states), f"{FARNAME[i]}: {W.n - 1} provinces in {len(W.states) - 1} regions, everything connected, with ice, ore and sunlight")
+    p = L[0].region["Shackleton"]; check(L[0].gifts[p][0] == 3 and far_at(far_spot(1, 77)) == (1, 77) and far_spot(0, 1) < 0, "there is ice at the south pole of the Moon, and places up there have numbers of their own")
+    m = a_world(g, de); only(m); m.mind = lambda *a: None; quiet = lambda m: setattr(m, "world_mind", lambda *a: None); quiet(m); check(m.tech[us, T["landers"]] and m.tech[cn, T["landers"]] and not m.tech[de, T["landers"]] and len(m.robots) >= 3, f"in 2026 {len(m.robots)} robots drive around up there"); d = START + timedelta(days=m.gate()); check(d.year == 2026 and d.month in (10, 11), f"the first ships for Mars can leave in {d:%B %Y}")
+    k = [m.gate(24 * i) for i in range(SYNODIC * 2)]; check(k.count(0) == 2 * (2 * GATE + 1) and max(k) == SYNODIC - 2 * GATE - 1 and all(b == a - 1 for a, b in zip(k, k[1:]) if a), "every 26 months, for two months")
+    # ---- a robot, then people
+    unknown = next(q for q in range(1, L[0].n) if not m.known(0, q)); check("Robots on other worlds" in g.do("send_far", ROBOT, 0, unknown), "first you need robots that can land"); m.money[de] = 10 ** 6; m.tech[de] = True; m.tech[de, [T["fastship"], T["dust"], T["fusion"]]] = False; m.tech[us, T["fusion"]] = m.tech[cn, T["fusion"]] = False; m.remod(de); m.risk = lambda *a: 0.; s_ = int(w.state[m.seat[de]]); m.S[s_, PAD - 1] = 1
+    m.rng = np.random.default_rng(3); check("a robot has to look" in g.do("send_far", SETTLERS, 0, unknown), "nobody lives where no robot has been"); a = m.money[de]; h = m.host_for(de, True); v = m.far_price(de, ROBOT, 0, h[0]); check(g.do("send_far", ROBOT, 0, unknown) is None and abs(a - m.money[de] - v) < 1, f"a robot for the Moon costs {cash(v)}")
+    def days(n): [(setattr(m, "t", m.t + 24), m.pad_day(), m.worlds_day()) for _ in range(n)]
+    n = 0
+    while not any(r[1] == de for r in m.robots) and n < 80: days(1); n += 1
+    r = next(r for r in m.robots if r[1] == de); st = L[0].state[unknown]; check(r[2:4] == [0, unknown], f"it is there after {n} days"); days(LOOKED + 1); check(m.maps[0][st] >= LOOKED, "and knows its region after four months"); days(60); check(L[0].state[r[3]] != st or r[4] != r[3], "then it drives on")
+    place = int(L[0].inside[p][0]); m.maps[0][p] = LOOKED; g.do("send_far", SETTLERS, 0, place); check("on their way" in g.do("send_far", SETTLERS, 0, int(L[0].inside[p][-1])) , "one ship with people at a time")
+    while not m.base_at(0, place) and n < 400: days(1); n += 1
+    b = m.base_at(0, place); check(b and b["pop"] >= 4 and b["c"] == de and any(q["what"] == "moonhome" and q["first"] for q in m.papers), f"four people live at {b['name']}, the first ones on the Moon"); who, base = m.claims(0); check(who[place] == de and (who == de).sum() == m.base_land(b) == (base == b["id"]).sum(), f"the base has {(who == de).sum()} provinces")
+    q = m.balance(b); check(q["buy"] > 0 and q["cost"] > 0 and abs(m.far_bill()[de] - q["earn"] + q["cost"]) < 1e-6, f"at first everything comes from the Earth, {cash(q['cost'])} a day"); check(abs(m.sky_bill()[de] - m.far_bill()[de]) >= 0, "and it is on the bill")
+    # ---- what a base needs
+    for j, t in ((ICEPIT, "icewater"), (GLASSHOUSE, "gardens")): m.tech[de, T[t]] = False; check("First research" in g.do("send_far", FARPART + j, 0, place), f"no {BASEPART[j]['name'].lower()} without research"); m.tech[de, T[t]] = True
+    b["parts"] = [2, 3, 0, 1, 1, 2, 0, 0]; b["pop"] = 16.; q = m.balance(b); check(all(q[k][0] >= q[k][1] - .01 for k in ("water", "air", "food", "power")) and q["buy"] == 0, "with ice, air, plants and power it lives on its own"); c0 = q["cost"]; b["parts"][SUNFIELD] = 0; q = m.balance(b); check(q["work"] == 0 and q["buy"] > 30, "without power nothing works"); b["parts"][SUNFIELD] = 3
+    b["parts"][OREPIT] = 1; e = m.balance(b)["earn"]; m.tech[us, T["fusion"]] = True; check(e > 0 and abs(m.balance(b)["earn"] - 2 * e) < 1e-6, "with fusion plants on the Earth the mines on the Moon earn twice as much"); m.tech[us, T["fusion"]] = False; b["parts"][FARLAB] = 2; b["parts"][PILE] = 1; f = float(m.mods["study"][de]); m.farmod_now(); m.farmod = {}; m.farmod_now(); check(m.farmod[de][0] == 2 and abs(m.mods["study"][de]) >= .04, "laboratories up there make research at home faster")
+    a = b["pop"]; b["parts"][HUT] = 3; days(200); check(b["pop"] > a, f"children are born up there ({a:.0f}, {b['pop']:.1f})"); check("dust" in g.do("build_far", b["id"], HUT), "building without rockets needs a discovery"); m.tech[de, T["dust"]] = True; a = m.money[de]; check(g.do("build_far", b["id"], HUT) is None and m.money[de] == a - BASEPART[HUT]["price"] * HOMEMADE, "then it costs much less"); x = b["parts"][HUT]; days(61); check(b["parts"][HUT] == x + 1 and not b["make"], "and takes two months")
+    g.do("name_far", b["id"], "  New Berlin <3 "); check(b["name"].startswith("New Berlin"), f"it has a name of its own: {b['name']}"); g.do("care_far", b["id"], 2); check(b["treat"] == 2 and m.balance(b)["cost"] > 0, "you decide how its people are treated")
+    m.money[de] = -10.; b["parts"][ICEPIT] = 0; a = b["pop"]; days(40); check(b["pop"] < a and b["hungry"] > 12, "a country in debt sends no supplies, and people come home"); m.money[de] = 10 ** 6; b["hungry"] = 0; b["parts"][ICEPIT] = 1
+    # ---- they want to be free
+    b.update(pop=60., bond=44., asked=0, treat=1); m.asks.clear(); m.bond_day(b); check(m.asks and m.asks[-1]["kind"] == "colony" and m.asks[-1]["who"] == b["id"], "a large base asks for its freedom"); g.farpick = [0, 0]; g.frame(); check(press(g, "Say no") and b["no"] == 1 and not m.asks, "you can say no with a click"); a = m.bond_goal(b); b["no"] = 0; check(m.bond_goal(b) > a, "they remember it"); m.mods["bond"][de] += .12; a = m.bond_goal(b); m.mods["bond"][de] -= .12; check(a >= m.bond_goal(b) + 11 or a == 100, "a focus can make them more loyal")
+    b.update(asked=0, bond=40.); m.bond_day(b); g.frame(); ok = press(g, "Let them go"); f = m.free[0]; check(ok and f and b["c"] == FREE and f["rel"][de] >= 60 and any(q["what"] == "newworld" for q in m.papers), f"let them go, and {f['name']} is a friend"); check(m.far_trade(de, 0) > 0 and m.far_trade(hu, 0) == 0, f"they trade with you, {cash(m.far_trade(de, 0))} a day"); a = f["rel"][de]; check(g.do("gift_far", 0) is None and f["rel"][de] > a and "Wait" in g.do("gift_far", 0), "a present makes them friendlier, but not every day")
+    m.papers = []; c = m.settle_far(de, 0, int(L[0].inside[L[0].region["Peary"]][0]), 70., [5, 5, 1, 2, 2, 3, 1, 1]); c.update(no=3, bond=30., asked=0); m.bond_day(c); check(c["c"] == FREE and de in f["foe"] and m.far_trade(de, 0) == 0, "who says no too often loses the base and a friend"); check(g.do("accept_far", 0) is None and de not in f["foe"], "you can accept it"); [m.free_month(0) for _ in range(40)]; check(all(sum(q["parts"]) <= MOSTPARTS for q in m.bases) and len([q for q in m.bases if q["c"] == FREE]) <= 8, "they build on, but not without end")
+    # ---- soldiers
+    e = m.settle_far(cn, 1, int(L[1].inside[L[1].region["Hellas Planitia"]][3]) if "Hellas Planitia" in L[1].region else 40, 20., [2, 2, 1, 0, 1, 1, 0, 0]); check("Only in a war" in g.do("send_far", LANDING, 1, e["p"]), "no soldiers in peace"); m.declare(de, cn); check(g.do("send_far", LANDING, 1, e["p"]) is None, "in a war they can fly"); days(40); s = next((s for s in m.ships if s[1] == de and s[2] == LANDING), None); check(s and s[5] == m.gate() and s[7] == MARSTRIP, f"the ship waits in orbit for {s[5] if s else 0} days, then flies for {MARSTRIP}")
+    m.tech[de, T["fastship"]] = True; days(1); check(s[5] == 0 and s[6] < 70, "with engines of fusion it leaves at once"); e["guard"] = 0; e["pop"] = 5.; days(72); check(e["c"] == de and not m.ships and any(q["what"] == "basetaken" for q in m.papers), f"{e['name']} is taken"); e["guard"] = 60; ok = m.storm_base(cn, e, TROOP); check(not ok and e["c"] == de, "well guarded it holds"); m.ceasefire(m.war_of(de, cn)); check(not m.storm_base(cn, e, TROOP) and e["c"] == de, "after the war soldiers turn back")
+    e.update(pop=10.); keep = m.exists.copy(); m.exists[de] = False; m.w.holder[int(m.seat[de])] = hu; m.orphan(e); check(e["c"] == hu, "when a country is gone its small bases go to whoever has the capital"); m.w.holder[int(m.seat[de])] = de; m.exists[:] = keep; e["c"] = de
+    # ---- broken orders of a guest, and saves
+    for q in (("send_far", 99, 0, 1), ("send_far", ROBOT, 2, 1), ("send_far", ROBOT, 0, 10 ** 6), ("send_far", ROBOT, 0, 0), ("send_far", "x", None, []), ("build_far", b["id"], 77), ("build_far", -5, 0), ("care_far", e["id"], 9), ("free_far", 10 ** 9), ("gift_far", 7), ("name_far", e["id"], "x" * 500)):
+        a = json.dumps(m.pack_worlds(), default=loose)
+        try: g.do(*q)
+        except Exception as x: check(False, f"{q}: {x!r}")
+        q[0] == "name_far" or json.dumps(m.pack_worlds(), default=loose) == a or check(False, f"{q} has changed something")
+    check(len(e["name"]) < 40, "wrong orders do nothing"); g.do("send_far", ROBOT, 1, 5); d = json.loads(json.dumps(m.pack(), default=loose)); n = Sim(w); n.me = de; n.unpack(d); check(json.dumps(m.pack_worlds(), default=loose, sort_keys=True) == json.dumps(n.pack_worlds(), default=loose, sort_keys=True), f"a save keeps {len(m.bases)} bases, robots, ships and {m.far_name(FREE)}"); check(n.flights == m.flights and n.farmod == m.farmod and abs(n.mods["study"][de] - m.mods["study"][de]) < 1e-6, "rockets and laboratories too")
+    for bad in (dict(bases=[dict(id=1)]), dict(bases=[dict(d["worlds"]["bases"][0], p=10 ** 6)]), dict(robots=[[1, 2]]), dict(ships=[[1, 1, 30, 5, 1, 0, 1, 1]]), dict(maps=[[1], [2]])):
+        d2 = json.loads(json.dumps(d)); d2["worlds"].update(bad); n = Sim(w)
+        try: n.unpack(d2); check(False, f"a broken save is refused {str(bad)[:60]}")
+        except (KeyError, ValueError, TypeError, IndexError): pass
+    d2 = json.loads(json.dumps(d)); del d2["worlds"]; d2["space"]["flights"] = [q[:8] for q in d2["space"]["flights"] if q[1] < ROBOT]; n = Sim(w); n.me = de; n.unpack(d2); check(not n.bases and n.tech[us, T["landers"]] and n.robots, "a save from an older version opens, and the way up there is open")
+    # ---- on the screen
+    m.papers = []; m.asks.clear(); g.close_tab(); g.stage = "play"; g.look(50, 10, 1.); ok = press(g, "Moon") and g.flight is not None; fly()
+    check(ok and g.here == MOON and .5 < g.cam.height < 3, "a click on the small Moon takes you there"); drawn = []; old = g.p.heaven.put; g.p.heaven.put = lambda name, *a, **k: (drawn.append(name if isinstance(name, str) else name[0]), old(name, *a, **k))[1]; g.farpick[0] = 0; g.frame(); m.settle_far(de, 0, int(L[0].inside[L[0].region["Mare Imbrium"]][4]), 12., [2, 2, 1, 0, 1, 1, 1, 1]); x = m.bases[-1]
+    g.far_visit(0, x["p"]); [g.step(.05) for _ in range(60)]; g.frame(); check(g.farpick[0] == x["p"] and "part" in drawn and g.cam.height < .2, "bases stand on the ground, part by part"); X, Y, f = g.cam.screen(L[0].vec[[x["p"]]]); check(f[0] and L[0].at(g.cam.hit(float(X[0]), float(Y[0]))) == x["p"], "a click finds the right province"); a = len(m.flights); check(press(g, "Reactor") and len(m.flights) == a + 1, "a click sends a reactor"); check(press(g, "Good") and x["treat"] == 2, "a click treats them well")
+    check(press(g, "Rename") and g.field == "farname", "a click renames it"); g.texts["farname"] = "Kopernikus"; g.written(); check(x["name"] == "Kopernikus", "and it has the new name"); check(press(g, "Out of dust") and g.homemade and press(g, "Home") and x["make"], "and builds on without rockets"); check(press(g, "Let them govern") is False, "a small base cannot be let go"); g.farpick[0] = 0
+    drawn.clear(); m.touch_down(de, NEWCOMERS, 0, x["p"]); g.step(.05); g.step(4.); g.frame(); check("lander" in drawn, "a ship lands next to the base"); g.step(18.); check(not g.landings, "and is gone after a while"); r = next(r for r in m.robots); g.go_world(r[2]) if r[2] != g.here else None; fly()
+    g.look_ = 0; v = L[r[2]].vec[r[3]]; g.cam.lat, g.cam.lon = latlon(v); g.cam.height = g.goal = .3; g.cam.update(); drawn.clear(); g.frame(); check("rover" in drawn, "robots drive on the ground"); g.mode(1); g.frame(); check(g.farlook == 1 and g.look_ == 0, "the map of the ice"); g.mode(0)
+    ok = True
+    for size in ((1280, 720), (1366, 768), (1920, 1080), (3840, 2160)):
+        g.resize(*size)
+        for i in (0, 1):
+            g.here = i; g.cam = g.farcam[i]; [time.sleep(.1) for _ in range(300) if not g.prepare(i)]
+            for pick in [0, 7] + [q["p"] for q in m.bases if q["w"] == i][:3]:
+                for h in (.12, 1.8): g.farpick[i] = pick; g.cam.height = g.goal = h; g.cam.update(); g.frame(); ok &= all(a >= -1 and b >= -1 and a + c <= size[0] + 1 for (a, b, c, d_), f in g.hot)
+    check(ok, "every panel fits on every screen"); g.resize(1920, 1080); g.farpick = [0, 0]
+    for t in TABS: g.close_tab(); g.open(t); g.step(.01); g.frame()
+    g.close_tab(); g.to_earth(); check(g.here == -1 and g.cam is g.homecam and .03 <= g.cam.height <= 7, "back on the Earth the view is where it was"); q = far_spot(1, 30); g.visit(q); fly(lambda: g.flight or g.trip)
+    check(g.here == MARS and g.farpick[1] == 30, "news from Mars show you the place"); k = {}
+    for i in (0, 1):
+        g.here = i; g.cam = g.farcam[i]; g.farpick[i] = 0
+        for h in (.12, .5, 2.2):
+            g.cam.height = g.goal = h; g.cam.update(); g.step(0); g.frame(); ctx.finish(); t = time.perf_counter()
+            for _ in range(20): g.cam.lon += .02; g.cam.update(); g.step(.01); g.frame(); ctx.finish()
+            k[FARNAME[i], h] = (time.perf_counter() - t) * 50
+    print("      milliseconds for a frame:", {a: round(b, 1) for a, b in k.items()}); check(max(k.values()) < 16, f"at most {max(k.values()):.1f} ms for a frame"); g.p.heaven.put = old; g.to_earth(); g.save(); check(read_saves(w)[de]["view"][2] <= 7, "saving works from anywhere"); check(ctx.error == "GL_NO_ERROR", "no graphics error")
 def stormtest(g, check, ids, ctx):                           # the solar storm, the fall of NATO and the small alliances after it
     w, de, us, fr, pl, hu, ke = g.w, *(ids[q] for q in ("Germany", "United States", "France", "Poland", "Hungary", "Kenya"))
     def fresh(who, seed=5):
@@ -6617,7 +7468,15 @@ def shots(folder, only=None):
     scene("peace_puppet", H(lambda: (win(1), g.sim.talk.__setitem__("puppet", True))), .1); scene("puppet_lost", H(lambda: (g.sim.asks.append(dict(kind="lost", who=ix["Germany"], n=1, boss=ix["Germany"])), g.after())), .1)
     scene("ai_race", race("Germany"), .1); scene("ai_none", race("Hungary", 40), .1); scene("ai_alone", race("United States", 90, lambda: (setattr(g.sim, "t", g.sim.t), g.sim.switch(g.country)), (38, -97, .9)), .1); scene("ai_choice", race("France", 60, lambda: setattr(g, "aipick", True)), .1); scene("ai_map", war("Hungary", 60, (30, 20, 2.2), lambda: g.mode(5)), .1); scene("ai_map_near", war("Hungary", 60, (47, 10, .45), lambda: g.mode(5)), .1); scene("ai_build", war("Germany", 30, (50.5, 10, .16), lambda: (g.open("Build"), setattr(g, "plan", HALL))), .1); g.mode(0)
     scene("army_ukraine", war("Ukraine", 20, (48.3, 35, .24), lambda: g.take_army(g.sim.armies[1])), .1); g.trip = None; scene("army_china", war("China", 2, (34, 108, .7)), .1); scene("army_tab", war("Hungary", 3, (47.2, 19.2, .14), lambda: g.open("Army")), .1); scene("army_attacked", H(lambda: (g.sim.asks.append(dict(kind="war", who=ix["Serbia"])), g.sim.declare(ix["Serbia"], g.country), g.after())), .1)
-    print("GL error:", ctx.error, " saved to", folder)
+    def beyond(i, pick=False, h=0., act=lambda: None):     # the Moon or Mars, with a base of yours and one of China
+        def run():
+            m = g.sim; me = g.country; m.tech[me] = True; m.remod(me); m.maps[i][:] = LOOKED; W = far(i); r = lambda n, k: int(W.inside[W.region[n]][k]); A, B = (("Ptolemaeus", 3), ("Copernicus", 2)) if i == 0 else (("Valles Marineris", 3), ("Lunae Planum", 2)); b = m.settle_far(me, i, r(*A), 34., [3, 4, 1, 2, 1, 2, 2, 1]); b["guard"] = 12; b["bond"] = 62.; m.settle_far(ix["China"], i, r(*B), 18., [2, 2, 1, 1, 1, 1, 0, 0]); m.papers = []; act(); g.go_world(i); end = time.time() + 60
+            while g.flight and time.time() < end: g.step(.05); g.frame(); time.sleep(.01)
+            g.farpick[i] = b["p"] if pick else 0
+            if h: g.cam.lat, g.cam.lon = latlon(W.vec[b["p"]]); g.cam.height = g.goal = h; g.cam.update()
+        return run
+    for i, n in enumerate(FAR): scene(n, war("Germany", 3, (47, 14, .5), beyond(i)), .1); scene(n + "_base", war("Germany", 3, (47, 14, .5), beyond(i, True, .13)), .1); scene(n + "_ice", war("Germany", 3, (47, 14, .5), beyond(i, act=lambda: g.__setattr__("farlook", 1))), .1); g.farlook = 0
+    g.to_earth(); print("GL error:", ctx.error, " saved to", folder)
 
 if __name__ == "__main__":
     if "--selftest" in sys.argv: i = sys.argv.index("--selftest"); sys.exit(0 if selftest(sys.argv[i + 1] if len(sys.argv) > i + 1 else None) else 1)

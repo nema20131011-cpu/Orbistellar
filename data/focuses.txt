@@ -16,12 +16,13 @@
 #   ships planes         new ships and planes, as a share of the usual fleet; shield N: better air defence in N states
 #   pad N               launch sites for rockets; leap N: what the laboratories work on is ready N days sooner
 #   know NAME           this discovery is made at once: rockets eyes navi inet heavy crew station loop reuse hunter tough
+#                       landers moonbase icewater gardens marsway dust fastship
 #   forts WHO   mood N   calm N   fear N   aid N
 #   rel N WHO   ally WHO   guard WHO   press WHO   peace WHO   talks WHO
 #   gov KIND        this kind of government takes over. Such a focus can be done again later
 #   for good, as a share (.05 is 5%): work tax serv plants build train atk def fire men wage room
 #                   learn (what data centers find out), drone (how hard drones hit), sea and air (how hard ships and planes hit),
-#                   study (research), ride (what rockets cost), and like N (support)
+#                   study (research), ride (what rockets cost), bond (how loyal bases on other worlds are), and like N (support)
 # WHO: country names with commas, or foe, friend, neighbours, allies, same (the same kind of government), rich (the richest others)
 # picture: arm ballot bank banner bath battery bench books bridge bulb cap car castle cellar chess chip coffee
 #   coins compass crane crates crowd crown cube dam desk dial dove drone factory flags flask fort gears gearwheat
@@ -305,6 +306,10 @@ spall | Together into space | station | 5 2 | 45 6 2 | sppad/splab | spown |  | 
 spkids | A school for astronauts | astronaut | 4 3 | 50 9 1 | spown/spall |  |  | like 3; leap 60 | Ten thousand children want to go. Six of them may.
 splaw | Rules for the sky | scales | 5 3 | 45 5 2 | spown/spall |  |  | calm 5; rel 4 same | The sky belongs to nobody. Somebody had to write that down.
 spfar | Further than ever | heavyrocket | 4.5 4 | 60 14 3 | spkids/splaw |  |  | study .06; ride -.10 | On clear evenings the whole office stands outside and looks up.
+sprobe | Wheels on strange ground | rover | 4 5 | 55 12 3 | spfar |  |  | know landers; like 2 | It drives four centimetres a second, and millions of people watch every one of them.
+scamp | Beds on the Moon | moonhouse | 5 5 | 60 16 4 | spfar |  |  | ride -.08; leap 60 | The first question of everybody who applies: who takes the night shift when the night lasts two weeks?
+sptwo | Children of two worlds | glasshouse | 4.5 6 | 50 10 2 | sprobe,scamp |  |  | bond .12; like 3 | In their school books the word outside has another meaning.
+spred | The long way to the red planet | marsship | 4.5 7 | 70 18 5 | sptwo |  |  | know marsway; study .04 | Seven months in one ship. They look for people who can laugh about it.
 = Democratic | 6 | 6
 gdem | Free elections | ballot | 6 0 | 60 4 10 | | | party democratic 35 | gov democratic | Ballot boxes in every school, and in the evening nobody knows yet who has won.
 gask | Ask the people | crowd | 6 1 | 45 6 0 | | | gov democratic | mood 14; like 2 | One question, a simple yes or no, and a government that keeps to the answer.
