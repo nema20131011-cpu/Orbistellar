@@ -16,7 +16,7 @@ except ImportError as err:
     print("Install what it needs with:  py -3 -m pip install pygame-ce numpy moderngl")
     sys.exit(1)
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 TITLE = "Orbistellar"; RIGHTS = "© 2026 Nema. All rights reserved."
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "data")
 SETTINGS = os.path.join(HERE, "orbistellar_settings.json"); SAVES = os.path.join(HERE, "saves")
@@ -5784,6 +5784,9 @@ class Game(Outside):
             if self.ghost[1]: self.draw_line(self.ghost[1], col, 9)
             if d: X, Y, f = c.screen(np.array(d)); g = f[:-1] & f[1:]; self.ui.strokes(X[:-1][g], Y[:-1][g], X[1:][g], Y[1:][g], 2 * self.ui.k, INK, .8)
         elif d or to and not m.co[self.country, to]: self.draw_goal(self.army_line(a) if a["kind"] == 1 else self.part_line(q := self.front_line((to,)), np.ones(len(q[3]), bool)) if to else None, np.array(d) if d else m.vec[[h]], col, False)
+    def keep_up(self):                                     # the world makes room for more brigades while you play: what the screen remembers about each one must have the same room
+        old, size = self.shown, len(self.sim.u["loc"])
+        if old and len(old["on"]) != size: old.update({k: np.concatenate([old[k][:size], np.zeros((max(0, size - len(old[k])), *old[k].shape[1:]), old[k].dtype)]) for k in ("want", "via", "at", "on")})
     def joining(self, A, want):                            # brigades on their way into another counter: they keep their own until they get there. 0: belongs to its counter
         old = self.shown; new = np.zeros(len(A), np.int64)
         if not old or old["sim"] is not self.sim or self.time <= old["time"]: return new
@@ -5796,7 +5799,7 @@ class Game(Outside):
             i = np.minimum(np.searchsorted(old["keys"], keys), len(old["keys"]) - 1); hit = old["keys"][i] == keys; S = np.where(hit[:, None], old["pos"][i], pos); new = ~hit[inv] & old["on"][A]
             if new.any(): n = np.bincount(inv[new], minlength=M); q = np.stack([np.bincount(inv[new], old["at"][A[new], j], M) for j in range(3)], 1); S = np.where((n > 0)[:, None], q / np.maximum(n, 1)[:, None], S); S /= np.linalg.norm(S, axis=1)[:, None]
             S = np.where(((S * pos).sum(1) < math.cos(.2))[:, None], pos, S); pos = S + (pos - S) * (1 - math.exp(-dt / (.16, .16, .14, .1, .05)[self.clock.speed])); pos /= np.linalg.norm(pos, axis=1)[:, None]; free = np.where(hit, old["free"][i], 0)
-        at, on = old["at"] if known else np.zeros((len(m.u["loc"]), 3)), np.zeros(len(m.u["loc"]), bool); at = at if len(at) == len(on) else np.concatenate([at, np.zeros((len(on) - len(at), 3))]); at[A] = pos[inv]; on[A] = True; w, v = np.zeros((2, len(on)), np.int64); w[A] = want; v[A] = keys[inv] % 64; self.shown = dict(want=w, via=v, time=self.time, sim=m, t=m.t, keys=keys, pos=pos, at=at, on=on, free=free, xy=None)
+        at, on = old["at"] if known else np.zeros((len(m.u["loc"]), 3)), np.zeros(len(m.u["loc"]), bool); at[A] = pos[inv]; on[A] = True; w, v = np.zeros((2, len(on)), np.int64); w[A] = want; v[A] = keys[inv] % 64; self.shown = dict(want=w, via=v, time=self.time, sim=m, t=m.t, keys=keys, pos=pos, at=at, on=on, free=free, xy=None)
         def rest(X, Y):                                    # which counters stand still, so they can sit exactly on the pixels
             xy = old["xy"] if known else None
             if xy is None: calm = np.ones(M, bool)
@@ -5806,6 +5809,7 @@ class Game(Outside):
     def troops(self):                                      # brigades on the globe, battles, and the way ahead of the chosen ones
         m, w, c, ui, k, me = self.sim, self.w, self.cam, self.ui, self.ui.k, self.country; u, n, h = m.u, m.n, c.height
         if h > 1.5 or not n: return
+        self.keep_up()
         self.plans()                                       # seen from far, every army of yours is one counter
         o = u["owner"][:n]; kind_ = u["kind"][:n]; seen_ = (kind_ < 5) | (h < .45) | (kind_ < 8) & (w.kind[u["loc"][:n]] == 0); show = m.busy | (np.arange(m.C) == me) | (h < .16); show[m.gaze.get(me, [])] = True; A = np.flatnonzero(u["alive"][:n] & show[o] & seen_); A = A if m.fallen else A[m.seen_units(me, A)]; loc, nxt, own = u["loc"][A], u["nxt"][A], u["owner"][A]; f = np.where(nxt >= 0, np.clip((u["prog"][A] + self.clock.part) / np.maximum(u["need"][A], 1), 0, 1), 0); war = u["fought"][A] >= m.t - 1; f = np.where(war, np.where(nxt >= 0, .3, 0), f)[:, None]; left = np.where((nxt >= 0) & ~war, (m.t - u["prog"][A].astype(np.int64)) // 24 % 64, 64)
         P = m.vec[loc] * (1 - f) + m.vec[np.maximum(nxt, 0)] * f; P /= np.linalg.norm(P, axis=1)[:, None]; near = h < .2
@@ -6659,7 +6663,7 @@ def headless(size):
     pygame.init(); ctx = moderngl.create_standalone_context(require=330); fbo = ctx.framebuffer([ctx.texture(size, 4)]); return ctx, fbo
 def picture(fbo, size, path): pygame.image.save(pygame.image.frombytes(fbo.read(components=3, alignment=1), size, "RGB", True), path)
 def selftest(part=None):                                  # part: "map", "war", "peace", "army", "focus", "rule", "race", "pact" or everything
-    global SAVES; import tempfile; SAVES = tempfile.mkdtemp()                # never touches real saves
+    global SAVES, SETTINGS; import tempfile; SAVES = tempfile.mkdtemp(); SETTINGS = os.path.join(SAVES, "settings")                # never touches real saves or settings
     size = (1920, 1080); bad = []; t = time.time(); ctx, fbo = headless(size); ctx.error; g = Game(ctx, size, fbo); g.key = None; w = g.w; print(f"loading {time.time() - t:.1f} s, graphics card {ctx.info['GL_RENDERER']}")
     def check(ok, what): print(("ok    " if ok else "WRONG ") + what); ok or bad.append(what)
     if part in ("war", "peace", "army", "focus", "rule", "race", "pact", "storm", "admin", "sea", "sky", "nuclear", "news", "together", "research", "space", "worlds"): dict(worlds=worldstest, research=studytest, space=spacetest, news=newstest, sea=seatest, sky=skytest, nuclear=atomtest, together=togethertest, admin=admintest, storm=stormtest, pact=pacttest, war=simtest, peace=politest, army=armytest, focus=focustest, rule=ruletest, race=racetest)[part](g, check, {c["name"]: i for i, c in enumerate(w.countries)}, ctx); check(ctx.error == "GL_NO_ERROR", "no graphics error"); print("ALL GOOD" if not bad else f"{len(bad)} WRONG"); return not bad
@@ -6825,6 +6829,10 @@ def armytest(g, check, ids, ctx):                         # armies: cards, lines
     g.sim = m = Sim(w, 5); m.me = ids["China"]; m.friendly(); m.sort_armies(); n = [len(m.in_army(v["id"])) for v in m.armies]; check(len(n) == 8 and max(n) - min(n) < 3, f"China gets eight equal armies {n}"); m.declare(ids["China"], ids["Vietnam"]); m.to_front(); g.country = ids["China"]; g.lines = {}; g.look(23, 105, .4); [m.hour() for _ in range(24 * 6)]; own = set().union(*({p for p, v in (q["part"] or {}).items() if v} for q in m.armies)); F = set(m.ea[m.edges(m.me)[0]].tolist()); check(len(F - own) <= 1 or any(q["part"] is None for q in m.armies), f"no hole in a front of {len(F)} provinces"); t = time.perf_counter(); [m.lead(q) for q in m.armies]; t = (time.perf_counter() - t) / 8; check(t < .012, f"an army thinks for {t * 1e3:.1f} ms once a day"); g.step(0); g.frame(); ctx.finish(); t = time.perf_counter()
     for _ in range(20): g.frame(); ctx.finish()
     check((time.perf_counter() - t) / 20 < .016, f"a frame with eight armies takes {(time.perf_counter() - t) * 50:.1f} ms")
+    for far in (False, True):                              # the list of brigades gets full and makes room: while you look at them, and while you look from far away
+        g.look(39.9, 116.4, .4); g.frame(); cap = len(m.u["loc"]); far and (g.look(39.9, 116.4, 2.2), g.frame())
+        while m.n < cap + 3: m.add(m.me, 0, int(m.seat[m.me]))
+        g.look(39.9, 116.4, .4); g.time += .02; g.sel = [m.n - 1]; g.frame(); check(len(m.u["loc"]) == 2 * cap == len(g.shown["on"]) and g.shown["on"][m.n - 1], f"brigade {cap + 3:,} is drawn like all others" + " after coming back from far away" * far)
 def focustest(g, check, ix, ctx):
     w = g.w; me = ix["Hungary"]
     def fresh(who="Hungary", days=0, seed=5):
@@ -7061,12 +7069,15 @@ def togethertest(g, check, ids, ctx):                     # several players on t
             q.country = sit or q.country; q.tab = tab; q.pick = pick; q.facts = q.card_facts = None; q.hot = []; q.walls = []; q.panel(); q.sheets(); q.bars(); q.ui.text = old
         q.country, q.tab, q.pick, q.friends, q.feed = keep; q.facts = q.card_facts = None; return out
     # ---- hosting, finding, joining
-    g.open_lobby(); g.host_on(); g.begin(hu); check(g.net is not None and not g.net.guest and g.friends, "a game opens for friends"); m = g.sim; g.clock.paused = True
+    g.open_lobby(); g.host_on(); g.begin(hu); check(g.net is not None and not g.net.guest and g.friends, "a game opens for friends"); m = g.sim; g.clock.paused = True; m.u = {k: a[:m.n + 1].copy() for k, a in m.u.items()}          # hardly any room, see below
     f = Finder(); end = time.time() + 4
     while time.time() < end and not f.found: f.step(); turn(1, .01, real=.005)
     q = next(iter(f.found.values()), None); f.close(); check(q and q["who"] == "Anna" and q["c"] == hu and q["n"] == 1 and q["v"] == VERSION, f"friends on the network see it ({q and (q['who'], q['n'])})")
     h.open_lobby(); h.frame(); h.texts.update(name="Bela", address="127.0.0.1"); h.join("127.0.0"); check(h.net is None and "address" in h.noted, "a wrong address is explained"); h.join("127.0.0.1"); check(wait(lambda: h.net and h.net.stage == "ready"), f"a friend joins ({h.net.stage if h.net else h.noted})"); check(not h.lobby and h.finder is None, "the page Play together closes by itself when the world is there"); h.frame()
     h.net.move(hu); wait(lambda: h.stage == "play", .5); check(h.stage == "pick", "nobody can take the country of another player"); h.select(de); h.frame(); h.pick_country(de); check(wait(lambda: h.stage == "play"), "the friend leads Germany"); check(h.country == de and m.human[de] and h.sim.human[hu] and [int(q.c) for q in m.seats] == [hu, de], "both games know who leads what"); quiet()
+    # ---- the list of brigades gets full in the middle of a game
+    h.trip = g.trip = None; n = h.sim; la, lo = (float(q[m.seat[hu]]) for q in (w.lat, w.lon)); [(q.look(la, lo, .4), q.frame()) for q in (g, h)]; quiet(); cap = len(m.u["loc"]); a = [m.add(hu, 0, int(m.seat[hu])) for _ in range(3)]; quiet(); [q.frame() for q in (g, h)]
+    check(cap < m.n and len(m.u["loc"]) == len(n.u["loc"]) == len(g.shown["on"]) == len(h.shown["on"]) == 2 * cap and n.n == m.n and n.u["alive"][a].all(), f"more than {cap:,} brigades, on both screens"); m.u["alive"][a] = False; quiet()
     # ---- the same world on both sides
     def same(what, tabs=TABS):
         quiet(); n = h.sim; bad = []
@@ -7476,7 +7487,7 @@ def stormtest(g, check, ids, ctx):                           # the solar storm, 
     del g.storm_sky; check(t[1] < t[0] * 1.35 + .02, f"the northern lights cost {(t[1] - t[0]) / 24 * 1000:.2f} ms a picture")
 
 def shots(folder, only=None):
-    global SAVES; import tempfile; SAVES = tempfile.mkdtemp()
+    global SAVES, SETTINGS; import tempfile; SAVES = tempfile.mkdtemp(); SETTINGS = os.path.join(SAVES, "settings")
     size = (1600, 900); t = time.time(); ctx, fbo = headless(size); g = Game(ctx, size, fbo); print(f"loaded in {time.time() - t:.1f} s"); os.makedirs(folder, exist_ok=True)
     views = dict(space=(25, 15, 4.5), earth=(42, 15, 2.2), europe=(50, 14, .75), central=(47.5, 19, .22), hungary=(47.2, 19.3, .07), close=(47.4, 19, .032), ukraine=(48, 34, .3), asia=(32, 100, 1.4), africa=(4, 20, 1.6), namerica=(42, -98, 1.4), samerica=(-18, -60, 1.5), oceania=(-15, 135, 1.5), pole=(86, 0, 1.3), antarctica=(-86, 0, 1.5), islands=(-2, 118, .7), caribbean=(17, -72, .35), night=(30, 100, 2.4), balkans=(43, 20, .15))
     for name, (la, lo, h) in views.items():
