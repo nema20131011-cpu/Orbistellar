@@ -13,3 +13,17 @@ Orbistellar is copyright © 2026 Nema, all rights reserved, see `LICENSE.txt`. T
 - Fonts: Alegreya and Alegreya SC (Huerta Tipográfica), Barlow Semi Condensed (The Barlow Project Authors), SIL Open Font License, see `data/fonts`.
 
 The provinces, the states, the pictures on the focuses and the table behind them were made for this game (Blender, `tools/blender_focus.py` and the other `tools/blender_*.py`). No files from Hearts of Iron IV are included; only the country colours match it.
+
+## Programs inside the game
+
+The game runs with the free programs below, which are not changed. The ZIP for Windows contains them, and their full licences are in its folder `licences`.
+
+- [Python](https://www.python.org): Python Software Foundation License. It brings [OpenSSL](https://www.openssl.org) (Apache License 2.0), Expat, libffi, libmpdec and Zstandard.
+- [pygame-ce](https://github.com/pygame-community/pygame-ce): GNU Lesser General Public License 2.1. The source code is at that address. You may change it and use your own version with the game: its files are in `_internal/pygame`.
+- [SDL2, SDL2_image, SDL2_mixer and SDL2_ttf](https://www.libsdl.org): zlib License.
+- [FreeType](https://freetype.org): portions of this software are copyright © 2021 and 2024 The FreeType Project. All rights reserved. FreeType License.
+- [libjpeg-turbo](https://libjpeg-turbo.org): this software is based in part on the work of the Independent JPEG Group.
+- HarfBuzz, libpng, zlib, LibTIFF, libwebp, Ogg, Opus, opusfile, WavPack, libxmp and PortMidi: free licences of their own.
+- [NumPy](https://numpy.org) with OpenBLAS: BSD License.
+- [ModernGL and glcontext](https://github.com/moderngl): MIT License.
+- [PyInstaller](https://pyinstaller.org), which makes the exe: GNU General Public License with an exception that allows this.

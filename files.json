@@ -1,6 +1,6 @@
-{"version": "1.4.0", "packages": {"pygame": "pygame-ce", "numpy": "numpy", "moderngl": "moderngl"},
+{"version": "1.5.0", "packages": {"pygame": "pygame-ce", "numpy": "numpy", "moderngl": "moderngl"},
 "files": {
-"CREDITS.md": [2436, "010ea8a9fdafd25ef6979261b40fc2dc0beb44babd2bb2232b9249e8ba39f558"],
+"CREDITS.md": [3782, "a0ab8dbfc9313450ab9a55fa72a368a162c3a916f4796fd8a57dd2155f8eb847"],
 "LICENSE.txt": [1271, "fdd23ec275dc3eb07a4a64f9cd42311978f2cf7d7152b12878502c7a7d03bb2a"],
 "data/earth.json": [359046, "07b08e6015762fa4b4a8cd855cd42141466b93bd5239045a51ca1b96cb6d5326"],
 "data/earth_ground.jpg": [3966457, "e851b4c3d23c26b8a45bfaf18011c52da7a9c02ebfdf8773d22c2e448cf48e4b"],
@@ -32,10 +32,10 @@
 "data/moon_map.npz": [97364, "e8ed0cd2484aab85da1c4d3cca5dc8d660947d57d92afba0a396c385462b8383"],
 "data/moon_relief.jpg": [11711625, "ea45f5ec328b240049891c27e761bf90fbc7d0ba6c7b1b3cd5a64d3dc06a2ed0"],
 "data/moon_small.jpg": [145428, "d58093bb67c6348995d230a913aaea899133b2312fb3fa5adcbfddc489478041"],
-"data/news.jpg": [1251886, "9010182d5061b5e9a652dfb29c9b8abe9f683e52cf797c720347978d2862babc"],
-"data/news.json": [407, "9a1640918044b8d1f32a8ce5387b9ab5f0ef9a95b8aac763c96a798573199ba4"],
+"data/news.jpg": [1289617, "9819bbfe4a69e8ead8bbdb8fdaf0db108df5cc28c06ca1cc21c5b4ec64b01766"],
+"data/news.json": [416, "b9d117559049ae3c8718ee258c2a605d8970af7c67440e8ac2b29c312186910e"],
 "data/table.jpg": [89352, "6577085487ac32f90bf98f4257d95078a9889415854d0f3af6d307038d10acc6"],
 "launcher.py": [12645, "811480964b4c89268ec141b816f62a5f2d28ef3ff59cc18c901aefb858b0fd5f"],
-"orbistellar.py": [1104711, "0434f3ab25926ea24e8119d13b0ddada8661defcd57ab955a1a48857f6a9cf06"],
+"orbistellar.py": [1123177, "b496e91a5fedf58a35683656fb5bbebe40c710764428664363522a180cb992cf"],
 "update_config.json": [407, "25b34d46e6d82b71265a0bba951e563e1719df3a7304d1ff7158abb4680e7082"]
 }}
