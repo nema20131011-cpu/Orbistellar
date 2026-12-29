@@ -16,7 +16,7 @@ except ImportError as err:
     print("Install what it needs with:  py -3 -m pip install pygame-ce numpy moderngl")
     sys.exit(1)
 
-VERSION = "1.2.0"
+VERSION = "1.4.0"
 TITLE = "Orbistellar"; RIGHTS = "© 2026 Nema. All rights reserved."
 LICENCE = """Orbistellar
 Copyright (c) 2026 Nema (GitHub: nema20131011-cpu). All rights reserved.
@@ -466,6 +466,7 @@ ZIM 17 48.8 8.21 0.16 51 0 0.6 0
 GOODS, PRICE = ("Oil", "Metal", "Chips"), np.array([1.5, 1.2, 2.6])            # million dollars for one unit; a factory burns about one unit of oil a day
 WEAPONS, PER_DAY = ("Infantry gear", "Armoured vehicles", "Artillery guns", "Drones", "Ammunition"), np.array([120., 1., 1.1, 20., 70.])      # what one factory makes in a day
 KINDS = ("Infantry", "Mechanised", "Armoured", "Artillery", "Drones")
+STARVE = .03                                               # what a brigade loses every day when it is surrounded and has no supplies left
 MEN = np.array([3000., 2800., 2200., 1500., 800., 800., 400., 5000., 1000., 1000.]); NEED = np.array([[3000., 0, 0, 0, 0], [2800, 90, 0, 0, 0], [2200, 150, 0, 0, 0], [1500, 0, 60, 0, 0], [800, 0, 0, 800, 0]] + [[0.] * 5] * 5)
 ATTACK, DEFEND, FIRE = np.array([1., 1.7, 2.8, 0, 0] + [0.] * 5), np.array([1.5, 1.7, 1.5, .4, .3] + [0.] * 5), np.array([0, 0, 0, 1.6, 1.3] + [0.] * 5)       # artillery and drones fire from behind: one and two provinces far
 PACE, TRAIN, SHELLS, WAGES = np.array([5., 8., 9., 6., 8., 45., 40., 45., 700., 700.]), (90, 120, 150, 120, 75, 240, 300, 600, 150, 210), np.array([.5, .8, 1.2, 3., .3] + [0.] * 5), np.array([.5, .9, 1.2, .8, .5, .8, .9, 4., .8, 1.])
@@ -706,7 +707,7 @@ class Arms:
         T = {q.rsplit(" ", 5)[0].strip(): [int(v) for v in q.rsplit(" ", 5)[1:]] for q in FORCES.replace("\n", "").split(";")}; self.usual_ = np.zeros((C, 10), int)
         for c in range(1, C): self.usual_[c, 5:] = T.get(self.name(c)) or [round(min(4, (spend[c] / 7) ** .6)), 0, 0, round(min(5, (spend[c] / 5) ** .6)), int(spend[c] > 12)]
         big_ = int(np.argmax(np.bincount(part)[1:])) + 1; self.harbour = np.array([bool(self.coast[p]) and big_ in self.waters(p, ()) for p in range(w.n)])          # ports from which ships can reach the oceans
-        self.icy = ((w.lat > 74) | (w.lat < -60)).tolist(); self.cutoff = np.zeros(C); self.ruin = np.zeros(ns); self.poison = np.zeros(w.n); w.scar[:] = 0; self.sky = np.zeros((w.n, 2)); self.clashes, self.alarms, self.struck, self.desk = [], {}, {}, []
+        self.icy = ((w.lat > 74) | (w.lat < -60) | (w.lat > 66) & ((w.lon < -25) | (w.lon > 50))).tolist(); self.cutoff = np.zeros(C); self.ruin = np.zeros(ns); self.poison = np.zeros(w.n); self.pocket, self.piece, self.noport = np.zeros(w.n, np.int8), np.arange(w.n), np.zeros(w.n, bool); w.scar[:] = 0; self.sky = np.zeros((w.n, 2)); self.clashes, self.alarms, self.struck, self.desk = [], {}, {}, []
         self.budget = spend; self.nukes, self.atom, self.atomon, self.bombs, self.brew, self.ban = True, np.zeros(C), np.zeros(C, bool), np.zeros(C, int), np.zeros(C), np.zeros(C, bool); self.leave_, self.voted, self.wound, self.first_try = (np.full(C, -10 ** 7) for _ in range(4)); self.asked_ = {}; self.strikes, self.blasts, self.replies, self.used_ = [], [], [], 0; self.loose = set()
         for n, v in ATOM_POWERS.items(): self.atom[self.id[n]] = v
         r = np.random.default_rng(29); self.first_try[:] = 24 * r.integers(60, 1100, C)          # when a computer country that has them in real life begins to work on them again
@@ -782,7 +783,9 @@ class Arms:
     def haste(self, i, p, q):                              # hours for one leg of the way
         k = int(self.u["kind"][i])
         if k >= 8: return 2 + math.acos(max(-1., min(1., float(self.vec[p] @ self.vec[q])))) * self.w.radius / 700
-        km = next((v for r, v in self.adj[p] if r == q), 150.); return km / PACE[k] * (3. if self.icy[q] else 1.) + 3 * (self.kindl[p] == 1)
+        km = next((v for r, v in self.adj[p] if r == q), 150.); v = self.trip(self.u["con"][i]) if self.u["con"][i] else None
+        if v and v["state"] == 2: return (km if any(r == q for r, _ in self.adj[p]) else 100.) / SAILS * (3. if self.icy[q] else 1.)          # as fast as the brigades they protect
+        return km / PACE[k] * (3. if self.icy[q] else 1.) + 3 * (self.kindl[p] == 1)
     def land_ship(self, i, p):                             # a ship or plane arrives; False: this place belongs to somebody else by now
         c = int(self.u["owner"][i])
         if self.w.kind[p] == 1 and not self.may[c, self.w.holder[p]]: self.halt(i); self.go_back_to(i); return False
@@ -813,8 +816,8 @@ class Arms:
     # ---- the sea, every three hours: fleets that meet fight, and nobody crosses the sea under enemy guns for free
     def fleets(self): u, n = self.u, self.n; return np.flatnonzero(u["alive"][:n] & (u["kind"][:n] >= 5) & (u["kind"][:n] < 8) & self.busy[u["owner"][:n]])
     def close(self, A, B, km): return A @ B.T > math.cos(km / self.w.radius)
-    def warn(self, c, what, text, p, days=6):              # the same warning not every day
-        if self.human[c] and self.alarms.get((c, what), -9999) < self.t - 24 * days: self.alarms[(c, what)] = self.t; self.to(c, text, p, False)
+    def warn(self, c, what, text, p, days=6, good=False):  # the same warning not every day
+        if self.human[c] and self.alarms.get((c, what), -9999) < self.t - 24 * days: self.alarms[(c, what)] = self.t; self.to(c, text, p, good)
     def sea_hours(self):
         u, w = self.u, self.w; self.clashes = []; S = self.fleets(); S = S[w.kind[u["loc"][S]] == 0]
         if not len(S): return
@@ -825,12 +828,12 @@ class Arms:
                 b = int(np.flatnonzero(war[a])[0]); x, y = sorted((int(own[a]), int(own[b])))
                 if (x, y) not in done and len(self.clashes) < 12: done.add((x, y)); near = self.close(V[a:a + 1], V, 300)[0]; A, B = near & self.co[x][own], near & self.co[y][own]; self.clashes.append([int(u["loc"][S[a]]), x, y, round(float(pw[A].sum()), 1), round(float(pw[B].sum()), 1), int(A.sum()), int(B.sum())]); self.warn(x, ("sea", y), f"Your ships fight {self.name(y)} in the {w.sea_name(int(u['loc'][S[a]]))}", int(u["loc"][S[a]]), 10); self.warn(y, ("sea", x), f"Your ships fight {self.name(x)} in the {w.sea_name(int(u['loc'][S[a]]))}", int(u["loc"][S[a]]), 10)
             for i in k[u["str"][k] < .1].tolist(): self.sunk(i)
-            for i in k[(u["str"][k] < .4) & u["alive"][k] & (u["job"][k] > 0)].tolist(): u["nxt"][i] >= 0 and w.kind[self.dest(i)] == 1 or self.go_back_to(i)
+            for i in k[(u["str"][k] < .4) & u["alive"][k] & ((u["job"][k] > 0) | (u["con"][k] > 0))].tolist(): u["con"][i] = 0; u["nxt"][i] >= 0 and w.kind[self.dest(i)] == 1 or self.go_back_to(i)
         n = self.n; L = np.flatnonzero(u["alive"][:n] & (u["kind"][:n] < 5) & (w.kind[u["loc"][:n]] == 0) & self.busy[u["owner"][:n]])
         if len(L):
             o = u["owner"][L]; near = self.close(self.vec[u["loc"][L]], V, SEA_REACH); e = (near & self.war[o][:, own]) @ (pw * np.array([1., 1.4, .8])[kd]); g = (near & self.co[o][:, own]) @ pw; m = e > 0
             if m.any():
-                many_ = np.bincount(o, minlength=self.C)[o]; loss = np.minimum(.25, .05 * e / (1 + 2.2 * g) / np.maximum(1, many_ / 6)); u["str"][L[m]] -= loss[m]
+                many_ = np.bincount(o, minlength=self.C)[o]; loss = np.minimum(.07, .05 * e / (1 + 2.2 * g) / np.maximum(1, many_ / 6)); u["str"][L[m]] -= loss[m]
                 for c in np.unique(o[m]).tolist(): i = int(L[m][o[m] == c][0]); self.warn(c, "boats", f"Enemy ships attack your transports in the {w.sea_name(int(u['loc'][i]))}", int(u["loc"][i]), 4)
                 for i in L[u["str"][L] < .15].tolist(): self.gone(i)
     def shores(self, c): m = self.w.holder[self.quay] == c; W = np.bincount(self.pier[m], self.worth[self.quay[m]], self.w.n); P = np.flatnonzero(W); return P, W[P]          # the sea in front of a country, and how important each piece of it is
@@ -921,7 +924,7 @@ class Arms:
             if not out or (self.vec[out] @ self.vec[p]).max() < math.cos(420 / self.w.radius): out.append(p); val.append(float(W[p]) ** .5)
         return np.array(out, int), np.array(val)
     def navy(self, c, ids):
-        u, w = self.u, self.w; led = ids[(u["job"][ids] > 0) & ~np.isin(ids, list(self.todo))] if self.todo else ids[u["job"][ids] > 0]
+        u, w = self.u, self.w; ids = ids[u["con"][ids] == 0]; led = ids[(u["job"][ids] > 0) & ~np.isin(ids, list(self.todo))] if self.todo else ids[u["job"][ids] > 0]
         if not len(led): return
         sea = w.kind[u["loc"][led]] == 0; foes = np.flatnonzero(self.war[c] & self.shore).tolist() if self.busy[c] else []
         if not foes:                                       # peace, or nobody to fight at sea: home
@@ -937,6 +940,9 @@ class Arms:
             if not len(g): continue
             P, V = self.spots(c, [c] if j == 1 else foes)
             if not len(P): continue
+            if j == 1:                                     # enemy transports that come close: everybody who guards the coast sails there
+                T = np.flatnonzero(u["alive"][:n] & (u["kind"][:n] < 5)); T = np.unique(u["loc"][T[(w.kind[u["loc"][T]] == 0) & self.war[c][u["owner"][T]]]]); T = T[(self.vec[T] @ self.vec[P].T).max(1) > math.cos(900 / w.radius)] if len(T) else T
+                if len(T): T = T[:3]; P, V = np.r_[P, T], np.r_[V, np.full(len(T), 2. * V.max())]
             e, _ = self.cover_at(c, P); want = V / V.max() + (.8 * e if j == 1 else 0) + .05; crowd = np.zeros(len(P)); at = np.array([self.dest(i) for i in g.tolist()]); km = np.arccos(np.clip(self.vec[at] @ self.vec[P].T, -1, 1)) * w.radius
             for x, i in enumerate(g.tolist()): cost = km[x] / 2500 + crowd / want * .5; b = int(cost.argmin()); stay = int(km[x].argmin()); b = stay if km[x][stay] < 60 and cost[stay] - cost[b] < .7 else b; crowd[b] += SIZE[u["kind"][i]]; at[x] != P[b] and self.todo.__setitem__(i, int(P[b]))
     def wings(self, c, ids):                               # planes follow the front, from an airfield a little behind it
@@ -1711,9 +1717,230 @@ class Worlds:
         self.farnr = int(d["nr"])
         if "ships" in d: self.ships = [[int(v) for v in s] for s in d["ships"]]; [spot(s[3], s[4]) for s in self.ships]
         self.farmod = self.far_labs()
-class Sim(Arms, Space, Worlds):
+# ---------------------------------------------------------------- over the sea, and help for others
+SAILS, GUARDS = 35., ("None", "Half", "All")               # km an hour of a convoy; how many of your ships go along
+GIVE = (0, .02, .05, .1, .2)                               # how much of the taxes, and of what the factories make for the army, goes to another country every day
+class Overseas:
+    """Convoys: brigades that cross the sea together, with ships around them. The right to pass through another country. Money and weapons for others. A part of class Sim."""
+    def start_overseas(self): C = self.C; self.convoys, self.convoynr, self.ferries, self.gives, self.lets = [], 0, [], {}, np.zeros((C, C), bool)          # lets[a, b]: a lets the troops of b through. gives: {(who, whom): [step of money, step of weapons, money a day, factories]}
+    def pack_overseas(self): return dict(nr=self.convoynr, convoys=[dict(v) for v in self.convoys], gives=[[int(a), int(b), *map(int, v[:2])] for (a, b), v in self.gives.items()], lets=[[int(a), int(b)] for a, b in zip(*np.nonzero(self.lets))])
+    def unpack_overseas(self, d):
+        C, N = self.C, self.w.n; spot = lambda v: (need(type(v) is int and 0 < v < N), v)[1]; self.convoynr = int(d["nr"]); self.convoys = [dict(id=int(v["id"]), c=int(v["c"]), port=spot(v["port"]), land=spot(v["land"]), to=spot(v["to"]), way=[spot(p) for p in v["way"]], state=int(v["state"]), since=int(v["since"]), guard=int(v["guard"]), army=int(v["army"]), go=bool(v["go"]), n=int(v["n"])) for v in d["convoys"]]
+        self.gives = {(int(a), int(b)): [int(x), int(y), 0., 0.] for a, b, x, y in d["gives"]}; self.lets[:] = False
+        for a, b in d["lets"]: self.lets[a, b] = True
+    # ---- convoys
+    def trip(self, j): return next((v for v in self.convoys if v["id"] == j), None)
+    def seaway(self, a, b, c, S=None):                     # the way of a convoy from port a to coast b: through canals, around the ice and away from enemy ships
+        shut = self.shut(c)
+        if not self.waters(a, shut) & self.waters(b, shut): return None
+        u, w = self.u, self.w; S = self.fleets() if S is None else S; S = S[w.kind[u["loc"][S]] == 0]; foe = S[self.war[c][u["owner"][S]]]; risk = np.ones(w.n)
+        if len(foe): P = np.flatnonzero(w.kind == 0); e, g = self.cover_at(c, P, S); risk[P] = 1 + np.minimum(6, 1.5 * np.maximum(0, e - .7 * g))
+        kind, adj, xyz, icy, links, risk = self.kindl, self.adj, self.xyz, self.icy, self.links, risk.tolist(); R = w.radius; bx, by, bz = xyz[b]; best = {a: 0.}; came = {}; heap = [(0., a)]; done = set()
+        while heap:
+            f, p = heapq.heappop(heap)
+            if p in done: continue
+            if p == b:
+                out = [b]
+                while out[-1] != a: out.append(came[out[-1]])
+                return out[-2::-1]
+            done.add(p)
+            if kind[p] == 1 and p != a: continue
+            g = best[p]
+            for q, km in adj[p] + [(q, 150.) for q, j in links.get(p, ()) if j not in shut]:
+                if q in done or kind[q] != 0 and q != b: continue
+                d = g + km * (5. if icy[q] else 1.) * risk[q]
+                if d < best.get(q, 1e18): best[q] = d; came[q] = p; x, y, z = xyz[q]; heapq.heappush(heap, (d + math.acos(max(-1., min(1., x * bx + y * by + z * bz))) * R, q))
+    def shores_of(self):                                   # which land hangs together, right now
+        w = self.w; key = (w.version, self.side.tobytes())
+        if getattr(self, "land_v", None) != key: lab = self.side[w.holder]; lab[w.kind != 1] = -1; self.land_v, self.land_ = key, self.pieces(lab, w.kind == 1)
+        return self.land_
+    def voyage(self, c, ids, to, army=0, safe=False):      # brigades that have to cross a sea where enemies have ships go as one convoy. Gives back who can go alone, and how many are in the convoy
+        u, w = self.u, self.w; ids = np.asarray(ids, int); S = self.fleets(); none = np.zeros(0, int)
+        if not self.busy[c] or not len(ids) or w.kind[to] != 1 or not self.war[c][u["owner"][S]].any(): return ids, 0
+        ok = (w.kind[u["loc"][ids]] == 1) & ~u["back"][ids]; alone, n = [ids[~ok]], 0; rest = ids[ok]; key = self.shores_of()[u["loc"][rest]]; V = self.vec
+        for g in np.unique(key).tolist():
+            I = rest[key == g]; at = int(u["loc"][I[np.argmax(V[u["loc"][I]] @ V[to])]]); way = self.path(at, to, c, False, safe); nodes = [at] + (way or []); sea = [j for j, p in enumerate(nodes) if self.kindl[p] == 0]
+            if not sea or sea[-1] + 1 >= len(nodes): alone.append(I); continue
+            a, b = sea[0], sea[-1]; port, land = nodes[a - 1], nodes[b + 1]; leg = V[nodes[a - 1:b + 2]]; km = float(np.arccos(np.clip((leg[1:] * leg[:-1]).sum(1), -1, 1)).sum()) * w.radius; e, _ = self.cover_at(c, np.array([nodes[j] for j in sea]), S)
+            if km < 500 and e.max() < .3: alone.append(I); continue
+            old = next((v for v in self.convoys if v["c"] == c and v["state"] == 0 and v["port"] == port and (v["land"] == land or army and v["army"] == army)), None)
+            if not old:
+                if len(I) < 3 and not self.human[c]: continue          # a computer waits until there are some more
+                way = self.seaway(port, land, c, S)
+                if not way: alone.append(I); continue
+                self.convoynr += 1; old = dict(id=self.convoynr, c=int(c), port=int(port), land=int(land), to=int(to), way=[int(p) for p in way], state=0, since=int(self.t), guard=1, army=int(army), go=False, n=0); self.convoys.append(old)
+            u["con"][I] = old["id"]; old["n"] += len(I); n += len(I)
+            for i in I.tolist(): self.todo.pop(i, None); u["loc"][i] == port and u["nxt"][i] < 0 or self.todo.__setitem__(i, port)
+            self.escort(old); k = len(self.crew(old)[1]); self.to(c, f"{many(old['n'], 'brigade')} {'gathers' if old['n'] == 1 else 'gather'} near {self.where(port)} to cross the sea. {many(k, 'ship') if k else 'No ships'} will protect them", port, True)
+        return np.concatenate(alone) if alone else none, n
+    def crew(self, v): u, n = self.u, self.n; I = np.flatnonzero(u["alive"][:n] & (u["con"][:n] == v["id"])); k = u["kind"][I] < 5; return I[k], I[~k]
+    def escort(self, v):                                   # which ships go along: none, every second one, or all that are fit
+        u, c = self.u, v["c"]; S = self.units(c, 1); mine = S[u["con"][S] == v["id"]]; u["con"][mine] = 0; S = S[(u["con"][S] == 0) & (u["str"][S] > .6)]; S = S[np.lexsort((S, u["kind"][S]))]; go = S[:0] if not v["guard"] else S if v["guard"] == 2 else S[::2]; meet = v["way"][0]
+        for i in go.tolist(): self.todo.pop(i, None); u["con"][i] = v["id"] if self.steer(i, meet) else 0
+        for i in mine[u["con"][mine] == 0].tolist(): self.set_free_ship(i)
+    def set_free_ship(self, i): self.u["con"][i] = 0; self.w.kind[self.u["loc"][i]] == 0 and self.go_back_to(i)
+    def go_way(self, i, way):                              # exactly this way, together with the others
+        if way: self.route[i] = list(way[1:]); self.u["nxt"][i] == way[0] or self.hop(i, way[0])
+    def bring_back(self, i):                               # from the sea to the nearest coast of our side
+        u, w = self.u, self.w; c = int(u["owner"][i]); k = np.flatnonzero(self.coast & (w.kind == 1) & self.may[c][w.holder]); u["con"][i] = 0
+        if len(k) and w.kind[u["loc"][i]] == 0: self.order(i, int(k[np.argmax(self.vec[k] @ self.vec[u["loc"][i]])]), safe=True)
+    def end_trip(self, v):
+        B, S = self.crew(v); self.u["con"][B] = 0; self.convoys.remove(v)
+        for i in B.tolist(): self.todo.pop(i, None); self.w.kind[self.u["loc"][i]] == 0 and self.bring_back(i)
+        [self.set_free_ship(i) for i in S.tolist()]
+    def redirect(self, v, to):                             # another destination while they are at sea
+        u = self.u; B, S = self.crew(v); at = {int(u["loc"][i]) if u["nxt"][i] < 0 else int(u["nxt"][i]) for i in B}; p = next(iter(at)); c = v["c"]
+        if len(at) > 1 or self.kindl[p] != 0: return False
+        way = [p] + (self.path(p, to, c) or []); sea = [j for j, q in enumerate(way) if self.kindl[q] == 0]
+        if sea[-1] + 1 >= len(way): return False
+        land = way[sea[-1] + 1]; new = self.seaway(p, land, c)
+        if not new: return False
+        v.update(to=int(to), land=int(land), way=[int(q) for q in [p] + new], state=2, since=int(self.t), army=0)
+        for i in [*B.tolist(), *S.tolist()]:
+            if u["loc"][i] == p and u["nxt"][i] < 0: self.go_way(i, v["way"][1:-1])
+            elif u["nxt"][i] == p: self.route[i] = v["way"][1:-1]
+            else: self.steer(i, v["way"][-2])
+        self.to(c, f"The convoy sails to {self.where(land)} now", p, True); return True
+    def leave_trip(self, ids):                             # these have got another order
+        u = self.u; old = np.unique(u["con"][ids]); u["con"][ids] = 0
+        for j in old[old > 0].tolist(): v = self.trip(j); v and not len(self.crew(v)[0]) and v["state"] < 4 and self.end_trip(v)
+    def voyages(self):                                     # every hour
+        u, w, t = self.u, self.w, self.t
+        for v in self.convoys[:]:
+            B, S = self.crew(v); c, way, st = v["c"], v["way"], v["state"]; days = (t - v["since"]) / 24
+            if not self.busy[c] or not self.exists[c] or st < 4 and not len(B): self.end_trip(v); continue
+            at, still = u["loc"][B], (u["nxt"][B] < 0) & ~u["back"][B]
+            if st == 0:                                    # they gather in the port, the ships in front of it
+                here = still & (at == v["port"]); far = B[still & ~here]
+                if not self.may[c, w.holder[v["port"]]] or days > 40: self.end_trip(v); continue
+                if (t + v["id"]) % 24 == 0:
+                    for i in far.tolist(): self.todo[i] = v["port"]
+                if not here.any(): continue
+                ready = here.all() or here.mean() > .6 and days > 12 or days > 24; ships = not len(S) or (u["loc"][S] == way[0]).mean() > .8 or days > 15
+                if v["go"] or ready and ships: u["con"][B[~here]] = 0; [self.todo.pop(i, None) for i in B[~here].tolist()]; v.update(state=1, since=int(t), go=False, n=int(here.sum())); [self.go_way(i, [way[0]]) for i in B[here].tolist()]
+            elif st == 1:                                  # on board
+                here = still & (at == way[0])
+                for i in B[still & ~here].tolist(): self.go_way(i, [way[0]]) if u["loc"][i] == v["port"] else self.bring_back(i) if w.kind[u["loc"][i]] == 0 else u["con"].__setitem__(i, 0)
+                if not here.all(): continue
+                new = self.seaway(way[0], v["land"], c) if len(way) > 2 else None; way = v["way"] = [way[0]] + [int(p) for p in new] if new else way; v.update(state=2, since=int(t)); km = self.vec[way]; km = float(np.arccos(np.clip((km[1:] * km[:-1]).sum(1), -1, 1)).sum()) * w.radius
+                for i in [*B.tolist(), *S[u["loc"][S] == way[0]].tolist()]: self.go_way(i, way[1:-1])
+                [self.steer(i, way[-2]) for i in S[u["loc"][S] != way[0]].tolist()]; self.to(c, f"{many(len(B), 'brigade')} {'sails' if len(B) == 1 else 'sail'} to {self.where(v['land'])}. {'They need' if len(B) > 1 else 'It needs'} about {many(max(1, round(km / SAILS / 24)), 'day')}", way[0], True)
+            elif st == 2:                                  # at sea
+                here = still & (at == way[-2])
+                if here.all(): v.update(state=3, since=int(t)); continue
+                for i in B[still & ~here].tolist(): p = int(u["loc"][i]); self.go_way(i, way[way.index(p) + 1:-1]) if p in way else self.bring_back(i)
+            elif st == 3: self.go_ashore(v, B, S, days)
+            elif t % 24 == 12:                             # the ships stay in front of a coast that only lives from the sea
+                h = int(w.holder[v["land"]])
+                for i in S[u["str"][S] < .45].tolist(): self.set_free_ship(i)
+                if not len(S) or not self.co[c, h] or self.pocket[v["land"]] != 1 and days > 3: self.end_trip(v)
+    def go_ashore(self, v, B, S, days):
+        u, w, t = self.u, self.w, self.t; c, L, beach = v["c"], v["land"], v["way"][-2]; dry = w.kind[u["loc"][B]] == 1
+        if dry.any():
+            I = B[dry]; u["con"][I] = 0; first = v["go"] is False; v["go"] = True; first and self.to(c, f"Your convoy has reached {self.where(int(u['loc'][I[0]]))}", int(u["loc"][I[0]]), True)
+            for i in I.tolist():
+                if not u["job"][i] and u["loc"][i] != v["to"] and u["nxt"][i] < 0: self.todo[i] = v["to"]
+            B = B[~dry]
+            if not len(B): v.update(state=4, since=int(t)); return
+        wait = B[(u["nxt"][B] < 0) & (u["loc"][B] == beach)]; lost = B[(u["nxt"][B] < 0) & (u["loc"][B] != beach)]
+        for i in lost.tolist(): self.bring_back(i)
+        near = [q for q, _ in self.adj[beach] if w.kind[q] == 1]; own = [q for q in near if self.co[c, w.holder[q]] or self.may[c, w.holder[q]]]; foe = [q for q in near if self.war[c, w.holder[q]]]
+        if own: p = L if L in own else own[0]; [self.go_way(i, [p]) for i in wait.tolist()]; return
+        if not foe or days > 21 or days > 8 and len(B) and float((u["ready"][B] * u["str"][B]).mean()) < .12:
+            self.to(c, f"The landing near {self.where(L)} has failed. The convoy turns back", beach, False); self.end_trip(v); return
+        if len(wait) and t % 6 == 0:                       # where the coast is guarded worst
+            n = self.n; al = np.flatnonzero(u["alive"][:n] & (u["kind"][:n] < 5) & self.war[c][u["owner"][:n]]); g = np.bincount(u["loc"][al], u["str"][al] * (.3 + .7 * u["ready"][al]) * DEFEND[u["kind"][al]] * (1 + .9 * u["dug"][al]), w.n); p = min(foe, key=lambda q: g[q] * COVER[w.terrain[q]] * (1 + .25 * self.fort[q]) - 1.5 * (q == L)); fit = wait[u["ready"][wait] > .35]
+            if len(fit) >= .5 * len(B) or days > 2: [self.go_way(i, [p]) for i in fit.tolist()]
+    def ship_guns(self, T, lead):                          # the ships of a convoy shoot at the coast where their soldiers land
+        out = np.zeros(len(T)); u = self.u
+        for v in self.convoys:
+            if v["state"] == 3: S = self.crew(v)[1]; S = S[u["loc"][S] == v["way"][-2]]; f = .35 * float(self.might(S).sum()) if len(S) else 0.; out += f * np.isin(T, [q for q, _ in self.adj[v["way"][-2]]]) * (lead == v["c"])
+        return out
+    # ---- a way through another country
+    def why_not_pass(self, c, h):                          # would h let the troops of c through?
+        if self.war[c, h]: return "You are at war with them"
+        boss = int(self.lord[h])
+        if boss and boss != c and not self.may[c, boss]: return f"They are a puppet of {self.name(boss)}, who does not allow it"
+        if self.human[h]: return None
+        foes = np.flatnonzero(self.war[c]).tolist(); e = next((e for e in foes if self.pact[h, e] or self.guard[h, e]), 0)
+        if e: return f"They have promised to help {self.name(e)}"
+        e = max(foes, key=lambda e: self.rel[h, e], default=0)
+        if e and self.rel[h, e] > self.rel[h, c]: return f"They like {self.name(e)} better than you"
+        if self.rel[h, c] < 20: return f"Relations must be 20, now they are {self.rel[h, c]:.0f}".replace("-", "−")
+        if self.fear[c] > 60: return "Your wars frighten them"
+    def open_way(self, h, c):
+        self.lets[h, c] = True; self.friendly(); self.sup_v = -1; self.to(c, f"{self.name(h)} lets your troops, ships and planes through", self.seat[h], True); self.to(h, f"Troops of {self.name(c)} may pass through your country now", self.seat[h], None)
+        for e in np.flatnonzero(self.war[c] & ~self.war[h]).tolist(): self.befriend(h, e, -20, -10); self.cause[(e, int(h))] = int(self.t + 24 * 365 * 2); self.to(e, f"{self.name(h)} lets troops of {self.name(c)} through. You have a reason for war against them", self.seat[h], False)
+    def close_way(self, h, c, tell=True): self.lets[h, c] = False; self.friendly(); self.sup_v = -1; self.stop_all(); tell and self.to(c, f"{self.name(h)} no longer lets your troops through. They come home", self.seat[h], False)          # homeward() sends them home
+    def ask_way(self, h):
+        c = self.me; why = self.why_not_pass(c, h)
+        if why: return why
+        if self.human[h]: self.ask(h, "passage", True, who=c); return f"You asked {self.name(h)}. The player decides"
+        self.open_way(h, c)
+    # ---- money and weapons for others
+    def purse(self): return [max(1., float(self.tax[self.me])) * d for d in (7, 30, 90)]          # the three sums that can be sent at once
+    def thanks(self, b, v): return min(12., v / (max(1., float(self.tax[b])) * 30 + 20) * 6) * (.2 if self.sent.get(f"money {b}", -1) > self.t else 1.)          # what a gift does for your relations. The second one within a month counts less
+    def send_money(self, b, j):
+        me, v = self.me, self.purse()[j]
+        if self.war[me, b]: return "You are at war with them"
+        if self.money[me] < v: return "Not enough money"
+        r = self.thanks(b, v); self.money[me] -= v; self.money[b] += v; self.sent[f"money {b}"] = self.t + 24 * 30; self.befriend(me, b, r, r * .5); self.to(b, f"{self.name(me)} sends you {cash(v)}", self.seat[me], True); self.dislike(me, b, 3)
+    def dislike(self, a, b, v):                            # the enemies of b do not like that a helps them
+        for c in np.flatnonzero(self.war[b]).tolist(): c != a and not self.war[a, c] and self.rel[a, c] > -65 and self.befriend(a, c, -v, -v * .5)
+    def set_help(self, a, b, x, y):
+        old = self.gives.pop((a, b), None)
+        if x or y: self.gives[(a, b)] = [x, y, 0., 0.]
+        if self.human[b] and bool(old) != bool(x or y): self.to(b, f"{self.name(a)} {'sends you money and weapons every day' if x and y else 'sends you money every day' if x else 'sends you weapons every day' if y else 'no longer helps you'}", self.seat[a], bool(x or y))
+    def most_help(self, b): n = self.name(b); return .5 * max(0., float(self.tax[b])) + 2, max(1 + .8 * float(self.arms[b]), FRIENDS_SEND.get(n, 0.) * bool(self.busy[b]))          # what all computer countries together give one country a day, so that nobody drowns in help
+    def flows(self):                                       # once a day: who gives how much
+        by = {}
+        for (a, b), v in list(self.gives.items()):
+            if not (self.exists[a] and self.exists[b]) or self.war[a, b]: self.gives.pop((a, b)); continue
+            broke = self.money[a] < 0 and not self.human[a]; v[2], v[3] = 0. if broke else GIVE[v[0]] * max(0., float(self.tax[a])), GIVE[v[1]] * float(self.arms[a]); self.human[a] or by.setdefault(b, []).append(v)
+        for b, L in by.items():
+            for j, top in enumerate(self.most_help(b), 2):
+                f = top / max(sum(v[j] for v in L), 1e-9)
+                if f < 1:
+                    for v in L: v[j] *= f
+    def carry(self, mix):                                  # the weapons of a day change their owner
+        for (a, b), v in self.gives.items():
+            if v[3] > 0: g = v[3] * mix[a] * PER_DAY; g = np.minimum(g, self.stock[a]); self.stock[a] -= g; self.stock[b] += g; self.made[a] -= g; self.made[b] += g
+    def likes(self, c, b):                                 # how much more c likes b than the enemies of b
+        E = np.flatnonzero(self.war[b]); return float(self.rel[c, b] - self.rel[c, E].max()) if len(E) else 0.
+    def join_help(self, bl, b):                            # an alliance helps: every member that likes them sends something. Players decide themselves
+        bl["helps"] = sorted({*bl.get("helps", []), int(b)}); G = [c for c in bl["who"] if c != b and not self.human[c] and not self.busy[c] and self.exists[c] and self.rel[c, b] > 0 and self.likes(c, b) > 10]
+        for c in G: self.gives[(c, int(b))] = [1 + (self.rel[c, b] > 30), 4, 0., 0.]
+        if G: self.say(f"{bl['name']} helps {self.name(b)} with money and weapons. {many(len(G), 'member')} take{'s' if len(G) == 1 else ''} part", self.seat[b], {b: True, **{q.c: False for q in self.seats if q.c and self.war[b, q.c]}}); [self.dislike(c, b, 2) for c in G]
+        return len(G)
+    def ask_help(self, b):                                 # a player asks the own alliance to help somebody
+        me = self.me; bl = self.bloc(me); lead = bl["lead"]
+        if not self.busy[b]: return "They are not at war"
+        if b in bl["who"]: return "They are a member. Members fight for each other"
+        if self.war[me, b]: return "You are at war with them"
+        if lead != me and not self.human[lead] and (self.rel[lead, b] < 0 or self.likes(lead, b) < 10): return f"{self.name(lead)}, who leads {bl['name']}, does not want that"
+        if not self.join_help(bl, b): bl["helps"].remove(b); return "No member wants to send anything"
+    def help_mind(self, first=False):                      # once a month: computer countries think about whom they help
+        for bl in self.blocs:
+            for b in bl.get("helps", [])[:]:
+                if not self.busy[b] or not self.exists[b] or b in bl["who"] or self.war[b][bl["who"]].any(): bl["helps"].remove(b)
+        for (a, b) in list(self.gives):
+            if not self.human[a] and (not self.busy[b] or self.busy[a] or self.likes(a, b) < 5 or self.rel[a, b] < -5): self.set_help(a, b, 0, 0)
+        for q in self.wars:
+            b, foe = q["d"][0], q["a"][0]; old = (self.t - q["start"]) / 24 > 45 or first
+            if not old or not self.exists[b] or self.lord[b]: continue
+            for bl in self.blocs:
+                L = bl["lead"]; W = bl["who"]
+                if not self.human[L] and b not in W and b not in bl.get("helps", []) and not self.war[b][W].any() and not self.busy[L] and self.rel[L, b] > 10 and self.rel[L, foe] < -15: self.join_help(bl, b)
+            for c in np.flatnonzero((self.rel[:, b] > 15) & (self.rel[:, foe] < -15) & self.exists & ~self.busy & ~self.human & (self.lord == 0) & (self.Fac > 2)).tolist():
+                if (c, b) not in self.gives and self.likes(c, b) > 50 and (first or self.rng.random() < .3): self.gives[(c, int(b))] = [1, 3, 0., 0.]; first or self.tell(f"{self.name(c)} sends money and weapons to {self.name(b)}", self.seat[c], {b: True}, c, b)
+        first or [self.close_way(h, c) for h, c in np.argwhere(self.lets).tolist() if not self.human[h] and (self.rel[h, c] < 5 or not self.exists[c] or not self.exists[h] or self.pact[h][self.war[c]].any())]
+        self.flows()
+    def help_days(self):                                   # every five days: help makes friends, slowly
+        for (a, b), v in self.gives.items():
+            k = v[0] + v[1]; self.rel[a, b] < 70 and self.befriend(a, b, .15 * k, .1 * k); self.human[a] and self.dislike(a, b, .12 * k)
+class Sim(Arms, Space, Worlds, Overseas):
     """Everything that happens as time goes by. hour() moves and fights; every 24th hour day() runs the economy."""
-    F = dict(owner=np.int32, kind=np.int32, loc=np.int32, nxt=np.int32, prog=np.float32, need=np.float32, str=np.float32, ready=np.float32, dug=np.float32, sup=np.float32, job=np.int32, back=bool, alive=bool, num=np.int32, foe=np.int32, fought=np.int32, army=np.int32, aim=np.int32)
+    F = dict(owner=np.int32, kind=np.int32, loc=np.int32, nxt=np.int32, prog=np.float32, need=np.float32, str=np.float32, ready=np.float32, dug=np.float32, sup=np.float32, job=np.int32, back=bool, alive=bool, num=np.int32, foe=np.int32, fought=np.int32, army=np.int32, aim=np.int32, cut=np.int32, con=np.int32)          # con: the number of their convoy. cut: surrounded. 0 no, -1 only the sea brings supplies, from 1 on: the days without any
     def __init__(self, w, seed=1):
         self.w = w; n, C = w.n, len(w.countries); self.C, self.t = C, 0; self.human = np.zeros(C, bool); self.dark = np.zeros(C); self.quick = set(); self.storm = dict(fell=0); self.going = []; self.seats = [Seat()]; self.at = self.seats[0]; self.rng = np.random.default_rng(seed); self.id = {c["name"]: i for i, c in enumerate(w.countries)}; tags = {c["tag"]: i for i, c in enumerate(w.countries)}
         a, b = w.near[:, 0].astype(np.int64), w.near[:, 1].astype(np.int64); k = (w.kind[a] != 2) & (w.kind[b] != 2) & (a > 0); a, b = a[k], b[k]; A, B = np.concatenate([a, b]), np.concatenate([b, a]); o = np.argsort(A, kind="stable"); A, B = A[o], B[o]
@@ -1745,16 +1972,15 @@ class Sim(Arms, Space, Worlds):
             self.S[s, 3:5] = v[:, None] * G[c, 1:]; q = area[s] / area[s].sum(); k = np.argsort(-q)[:max(1, len(s) // 3)]; self.S[s[k], 2] = G[c, 0] * q[k] / q[k].sum()
         self.room = np.ceil(self.S[:, 0] * 1.5 + 2 + (inside > 1e6)).astype(int); self.put_halls(); rich = np.divide(self.gdp * 1e9, np.maximum(self.people, 1)); self.level = np.clip((rich / 45000) ** .5, .1, 1.3)
         self.money, self.stock, self.share, self.goal, self.service = np.zeros(C), np.zeros((C, 5)), np.full(C, .08), np.full(C, .08), np.zeros(C, int); self.mix = np.tile(np.array([2., 2, 2, 2, 2]), (C, 1)); self.price = PRICE.copy(); self.lost, self.killed = np.zeros(C), np.zeros(C); self.used = np.zeros(C); self.aid = np.zeros(C)
-        self.pact = np.zeros((C, C), bool); self.wars = []; self.blocs = [dict(name=n, lead=self.id[a], who=[self.id[q] for q in g.split(",")]) for n, a, g in BLOCS]; self.lord, self.loyal, self.duty, self.since = np.zeros(C, int), np.full(C, 50.), np.ones(C, int), np.zeros(C, int); self.projects, self.queue = [], []; self.numbers = np.zeros((C, 10), int); self.route, self.cache, self.cache_v, self.todo = {}, {}, -1, {}; self.n = 0; self.u = {k: np.zeros(4096, t) for k, t in self.F.items()}
+        self.start_overseas(); self.pact = np.zeros((C, C), bool); self.wars = []; self.blocs = [dict(name=n, lead=self.id[a], who=[self.id[q] for q in g.split(",")]) for n, a, g in BLOCS]; self.lord, self.loyal, self.duty, self.since = np.zeros(C, int), np.full(C, 50.), np.ones(C, int), np.zeros(C, int); self.projects, self.queue = [], []; self.numbers = np.zeros((C, 10), int); self.route, self.cache, self.cache_v, self.todo = {}, {}, -1, {}; self.n = 0; self.u = {k: np.zeros(4096, t) for k, t in self.F.items()}
         for g in PACTS:
             m = [self.id[q] for q in g.split(",")]; self.pact[np.ix_(m, m)] = True
         np.fill_diagonal(self.pact, False); self.trees, self.unread = read_focuses(os.path.join(DATA, "focuses.txt"), self.id); self.done, self.now, self.upnext, self.cause, self.soft = {}, {}, None, {}, {}; self.mods = {k: np.zeros(C) for k in LASTING}; self.support = np.full(C, 55.); self.spend = np.ones(C, int); self.strike = np.ones(C); self.grief, self.counted = np.zeros(C), np.zeros(C); self.seen = -1; self.battles = {}; self.fights = np.zeros(0, int); self.alive_v = 0; self.pressed = np.zeros(n, bool); self.warned = set(); self.start_parties(); self.start_arms(spend); self.friendly()
         for a, b in AT_WAR: a, b = self.id[a], self.id[b]; self.wars.append(dict(a=[a], d=[b], start=0, moved=0, took=0, mark=[0, 0])); self.share[[a, b]] = self.goal[[a, b]] = .4, .55; self.mix[[a, b]] = (2, 2, 2, 4, 8)
-        for k, v in FRIENDS_SEND.items(): self.aid[self.id[k]] = v
         self.friendly()
         H = w.holder; m = self.war[H[self.ea], H[self.eb]]; line = np.unique(self.ea[m]); self.fort[line] = 4; k = np.isin(self.ea, line) & (H[self.ea] == H[self.eb]); second = np.setdiff1d(self.eb[k], line); self.fort[second] = 3
         for c in range(1, C): self.muster(c, men[c], spend[c])
-        self.norm = np.bincount(self.u["owner"][:self.n], minlength=C) / np.maximum(self.people, 1); self.recount(); self.put_forces(); self.calibrate(); self.start_politics(); self.start_race(); self.start_space(); self.start_worlds(); self.plan_storm(np.random.default_rng([seed, 2029]))
+        self.norm = np.bincount(self.u["owner"][:self.n], minlength=C) / np.maximum(self.people, 1); self.recount(); self.put_forces(); self.calibrate(); self.start_politics(); self.start_race(); self.start_space(); self.start_worlds(); self.plan_storm(np.random.default_rng([seed, 2029])); self.help_mind(True)
     # ---- the players. Whatever is asked about "you" is about the seat self.at, and sit() changes it for a moment
     @property
     def me(self): return self.at.c
@@ -1789,7 +2015,7 @@ class Sim(Arms, Space, Worlds):
         for q in self.wars: self.war[np.ix_(q["a"], q["d"])] = self.war[np.ix_(q["d"], q["a"])] = True; self.co[np.ix_(q["a"], q["a"])] = self.co[np.ix_(q["d"], q["d"])] = True
         self.co &= ~self.war; self.busy = self.war.any(1); lab = np.arange(C)
         for _ in range(4): lab = np.where(self.co, lab[None, :], C).min(1)
-        self.watch = {}; [self.watch.setdefault(c * 7 % 48, []).append(c) for c in np.flatnonzero(self.busy & ~self.human).tolist()]; self.side = lab; self.may = self.co | self.pact & ~self.war; self.cache.clear(); self.seen = -1
+        self.watch = {}; [self.watch.setdefault(c * 7 % 48, []).append(c) for c in np.flatnonzero(self.busy & ~self.human).tolist()]; self.side = lab; self.lets &= ~self.war; self.may = self.co | self.pact & ~self.war | self.lets.T; self.cache.clear(); self.seen = -1
     def units(self, c=None, arm=0):                        # brigades; with arm 1 ships, 2 planes, None everything
         u, n = self.u, self.n; k = u["kind"][:n]; m = u["alive"][:n] & (True if arm is None else k < 5 if arm == 0 else (k > 4) & (k < 8) if arm == 1 else k > 7)
         if c is not None: m &= u["owner"][:n] == c
@@ -1799,7 +2025,7 @@ class Sim(Arms, Space, Worlds):
         if i == len(u["owner"]):
             for k in u: u[k] = np.concatenate([u[k], np.zeros_like(u[k])])
         self.n += 1; self.numbers[c, kind] += 1
-        for k, v in dict(owner=c, kind=kind, loc=p, nxt=-1, prog=0, need=0, str=str_, ready=ready, dug=0, sup=1, job=0 if self.human[c] else 1, back=False, alive=True, num=self.numbers[c, kind], foe=0, fought=-999, army=0, aim=0).items(): u[k][i] = v
+        for k, v in dict(owner=c, kind=kind, loc=p, nxt=-1, prog=0, need=0, str=str_, ready=ready, dug=0, sup=1, job=0 if self.human[c] else 1, back=False, alive=True, num=self.numbers[c, kind], foe=0, fought=-999, army=0, aim=0, cut=0, con=0).items(): u[k][i] = v
         return i
     def title(self, i): return f"{nth(int(self.u['num'][i]))} {UNIT[self.u['kind'][i]]}"
     def muster(self, c, men, spend):                       # the army on the first day
@@ -1853,7 +2079,7 @@ class Sim(Arms, Space, Worlds):
         if self.seen != self.w.version: self.recount()
         C = self.C; self.share += np.clip(self.goal - self.share, -.01, .01); self.market(); debt = np.maximum(0, -self.money) * .0005; self.interest = debt; self.ad_bill(); self.bill = self.tax - self.services - self.wages + self.trade + self.other - debt + self.war_payments() - self.advert - self.atom_cost() * self.atomon + self.sky_bill(); self.money += self.bill
         self.price += (PRICE * np.clip((self.need.sum(0) / np.maximum(self.Out.sum(0), 1e-9) * 1.06) ** 2.5, .4, 6) - self.price) * .04
-        mix = self.mix / np.maximum(self.mix.sum(1, keepdims=True), 1e-9); self.made = (self.arms + self.aid * self.busy)[:, None] * mix * PER_DAY; self.stock += self.made; self.lack = np.zeros((C, 5))
+        mix = self.mix / np.maximum(self.mix.sum(1, keepdims=True), 1e-9); self.made = (self.arms + self.aid * self.busy)[:, None] * mix * PER_DAY; self.stock += self.made; self.gives and self.carry(mix); self.lack = np.zeros((C, 5))
         u, n = self.u, self.n; k = np.flatnonzero(u["alive"][:n] & (u["kind"][:n] < 5) & (u["str"][:n] < .995) & (u["sup"][:n] > .2) & (self.t - u["fought"][:n] > 12))
         serving = np.bincount(u["owner"][:n][u["alive"][:n]], MEN[u["kind"][:n][u["alive"][:n]]], C) + self.in_training(); cap = self.people * np.array([q[1] for q in SERVICE])[self.service] * (1 + self.mods["men"]); self.serving = serving; self.pool += np.clip(cap - serving - self.pool, -self.pool * .02, np.maximum(cap, 1) / 150)
         if len(k):
@@ -1873,6 +2099,8 @@ class Sim(Arms, Space, Worlds):
             if self.t >= until or self.war[a, b] or not self.Fac[a]: self.pays.remove(q); continue
             v = share * max(0., self.tax[a]); self.dues[a] -= v; self.dues[b] += v
         for a in np.flatnonzero(self.lord).tolist(): v = DUTY[self.duty[a]][1] * max(0., self.tax[a]); self.dues[a] -= v; self.dues[self.lord[a]] += v
+        self.flows()
+        for (a, b), v in self.gives.items(): self.dues[a] -= v[2]; self.dues[b] += v[2]
         return self.dues
     def in_training(self): v = np.zeros(self.C); [v.__setitem__(q[0], v[q[0]] + MEN[q[1]]) for q in self.queue]; return v
     def main_holder(self, s): p = self.lands[s]; return int(np.bincount(self.w.holder[p]).argmax()) if len(p) else 0
@@ -1931,23 +2159,57 @@ class Sim(Arms, Space, Worlds):
             par = new
     def supply(self):
         u, n, w = self.u, self.n, self.w; act = np.flatnonzero(u["alive"][:n] & (u["kind"][:n] < 5) & self.busy[u["owner"][:n]])
-        if not len(act): return
-        lab = self.side[w.holder]; lab[w.kind != 1] = -1; sides = np.unique(lab[u["loc"][act]])
-        if getattr(self, "sup_v", -1) != (w.version, len(self.wars)) or not np.isin(sides, self.sides).all():
-            self.sup_v = (w.version, len(self.wars)); self.sides = sides; par = self.pieces(lab, self.busy[w.holder]); home = np.zeros(w.n, bool); seats = [self.seat[c] for c in np.flatnonzero(self.busy) if self.co[c][w.holder[self.seat[c]]]]; home[par[np.array(seats, int)]] = True; port = np.zeros(w.n, bool); port[par[np.flatnonzero(self.coast)]] = True
-            linked = home[par] & (w.kind == 1); far = np.full(w.n, 99.); far[linked & (self.town > 150000) & (w.owner == w.holder)] = 0; far[np.array(seats, int)] = 0; far[self.coast & port[par] & ~linked] = 7.; ok = lab[self.ea] == lab[self.eb]; use = np.zeros(self.C + 1, bool); use[sides] = True; k = np.flatnonzero(ok & use[lab[self.ea]]); a, b = self.ea[k], self.eb[k]; step = self.ek[k] / 100 * np.where(w.owner[b] == w.holder[b], .7, 1.3); first = np.flatnonzero(np.r_[True, a[1:] != a[:-1]]) if len(k) else k; has = a[first]
+        k = np.flatnonzero(u["cut"][:n] != 0); u["cut"][k[~self.busy[u["owner"][k]]]] = 0
+        if not len(act): self.pocket[:] = 0; self.sup_v = -1; return
+        lab = self.side[w.holder]; lab[w.kind != 1] = -1; sides = np.unique(lab[u["loc"][act]]); shut = self.noport = self.shut_ports(); now = (w.version, self.side.tobytes(), shut.tobytes())
+        if getattr(self, "sup_v", -1) != now or not np.isin(sides, self.sides).all():
+            self.sup_v = now; self.sides = sides; par = self.pieces(lab, self.busy[w.holder]); home = np.zeros(w.n, bool); seats = [self.seat[c] for c in np.flatnonzero(self.busy) if self.co[c][w.holder[self.seat[c]]]]; home[par[np.array(seats, int)]] = True; H = w.holder; gate = np.unique(self.ea[self.lets[H[self.eb], H[self.ea]] & self.busy[H[self.ea]] & (w.kind[self.ea] == 1) & (w.kind[self.eb] == 1)]) if self.lets.any() else np.zeros(0, int); home[par[gate]] = True; port = np.zeros(w.n, bool); port[par[np.flatnonzero(self.coast & ~shut)]] = True
+            linked = home[par] & (w.kind == 1); far = np.full(w.n, 99.); far[linked & (self.town > 150000) & (w.owner == w.holder)] = 0; far[np.array(seats, int)] = 0; far[gate] = np.minimum(far[gate], 4.); far[self.coast & ~shut & port[par] & ~linked] = 7.; ok = lab[self.ea] == lab[self.eb]; use = np.zeros(self.C + 1, bool); use[sides] = True; k = np.flatnonzero(ok & use[lab[self.ea]]); a, b = self.ea[k], self.eb[k]; step = self.ek[k] / 100 * np.where(w.owner[b] == w.holder[b], .7, 1.3); first = np.flatnonzero(np.r_[True, a[1:] != a[:-1]]) if len(k) else k; has = a[first]
             for _ in range(16 if len(k) else 0):
                 new = np.minimum(far[has], np.minimum.reduceat(far[b] + step, first))
                 if (new == far[has]).all(): break
                 far[has] = new
-            self.reach = np.where(far >= 90, 0., np.clip(1.3 - far * .07, .3, 1.)); self.reach[linked & (far >= 90)] = .3; self.reach[w.kind != 1] = .8
-        u["sup"][act] += (self.reach[u["loc"][act]] - u["sup"][act]) * .35
+            self.reach = np.where(far >= 90, 0., np.clip(1.3 - far * .07, .3, 1.)); self.reach[linked & (far >= 90)] = .3; self.reach[(w.kind != 1) | ~self.busy[w.holder]] = .8          # at sea, and as a guest in a country at peace
+            self.pockets(par, linked, port)
+        u["sup"][act] += (self.reach[u["loc"][act]] - u["sup"][act]) * .35; self.starve(act)
+    def shut_ports(self):                                  # coasts that enemy ships close: nothing arrives there for troops who are cut off
+        w = self.w; shut = np.zeros(w.n, bool); S = self.fleets(); S = S[w.kind[self.u["loc"][S]] == 0]
+        if not len(S): return shut
+        at = np.unique(self.u["owner"][S]); V = np.flatnonzero(self.coast & self.busy[w.holder] & self.war[:, at].any(1)[w.holder])
+        for c in np.unique(w.holder[V]).tolist(): P = V[w.holder[V] == c]; e, g = self.cover_at(c, P, S); shut[P[e > .5 + 1.1 * g]] = True
+        return shut
+    def pockets(self, par, linked, port):                  # land that is cut off from home by enemies. pocket: 0 no, 1 the sea still brings supplies, 2 nothing arrives. A large part of a country is no pocket: it feeds itself
+        w = self.w; land = w.kind == 1; H = w.holder; self.pocket = np.zeros(w.n, np.int8); self.piece = par; k = land & self.busy[H] & ~linked
+        if not k.any(): return
+        own = land & self.co[H, w.owner]; big = np.zeros(w.n, bool); L = np.flatnonzero(own & self.busy[w.owner]); key = par[L].astype(np.int64) * self.C + w.owner[L]; q, inv = np.unique(key, return_inverse=True); v = np.bincount(inv, self.worth[L]); all_ = np.bincount(w.owner[1:w.land + 1], self.worth[1:w.land + 1], self.C); big[(q // self.C)[v > .2 * all_[q % self.C]]] = True
+        foe = self.war[H[self.ea], H[self.eb]] & land[self.ea] & land[self.eb]; near = np.zeros(w.n, bool); near[par[self.ea[foe]]] = True; k &= ~big[par]; self.pocket[k & near[par] & port[par]] = 1; self.pocket[k & ~port[par]] = 2
+    def starve(self, act):                                 # once a day: who is surrounded without supplies gets weaker after a week, and gives up after some weeks
+        u, w = self.u, self.w; q = self.pocket[u["loc"][act]]; was = u["cut"][act].copy(); u["cut"][act] = np.where(q == 2, np.maximum(was, 0) + 1, np.where(q == 1, -1, 0)); I = act[(q == 2) & (u["sup"][act] < .12)]; self.tell_pockets(act, was)
+        if not len(I): return
+        self.lost += np.bincount(u["owner"][I], STARVE * MEN[u["kind"][I]], self.C); u["str"][I] -= STARVE; u["ready"][I] = np.maximum(.05, u["ready"][I] - .04)
+        I = I[u["str"][I] < .4]; key = self.piece[u["loc"][I]].astype(np.int64) * self.C + u["owner"][I]
+        for x in np.unique(key).tolist():                  # all brigades of a country in one pocket, in one message
+            J = I[key == x]; c = x % self.C; p = int(u["loc"][J[0]]); n = many(len(J), "brigade"); [self.gone(i, None) for i in J.tolist()]
+            for q in self.seats:
+                if q.c == c: self.to(c, f"{n} of yours near {self.where(p)} gave up without supplies", p, False)
+                elif self.war[c, q.c]: self.to(q.c, f"{n} of {self.name(c)} near {self.where(p)} gave up without supplies", p, True)
+    def tell_pockets(self, act, was):                      # players hear about it when the ring closes and when it opens
+        u, w = self.u, self.w; now = u["cut"][act]; H = w.holder
+        for c in self.each():
+            mine = act[(u["owner"][act] == c) & (was == 0) & (now != 0)]; free = act[(u["owner"][act] == c) & (was != 0) & (now == 0)]
+            for g in np.unique(self.piece[u["loc"][mine]]).tolist(): I = mine[self.piece[u["loc"][mine]] == g]; p = int(u["loc"][I[0]]); self.warn(c, ("pocket", g), f"{many(len(I), 'brigade')} of yours near {self.where(p)} {'is' if len(I) == 1 else 'are'} surrounded" + (". Only the sea brings supplies" if self.pocket[p] == 1 else " and get no supplies" if len(I) > 1 else " and gets no supplies"), p, 3)
+            if len(free): p = int(u["loc"][free[0]]); self.warn(c, "free", f"{many(len(free), 'brigade')} of yours near {self.where(p)} {'is' if len(free) == 1 else 'are'} no longer surrounded", p, 1, True)
+            his = act[self.war[c][u["owner"][act]] & (was == 0) & (now != 0)]
+            if len(his):
+                ring = np.unique(self.piece[self.eb[(H[self.ea] == c) & self.war[c][H[self.eb]]]])
+                for g in np.unique(self.piece[u["loc"][his]]).tolist():
+                    if g in ring: I = his[self.piece[u["loc"][his]] == g]; p = int(u["loc"][I[0]]); self.warn(c, ("ring", g), f"You have surrounded {many(len(I), 'enemy brigade')} near {self.where(p)}", p, 3, True)
     # ---- moving
     def path(self, a, b, c, free=False, safe=False):       # the quickest way; free: through any country (going home), safe: never through the enemy
         if self.cache_v != self.w.version: self.cache.clear(); self.cache_v = self.w.version; self.hold = self.w.holder.tolist()
         key = (a, b, c, free, safe)
         if key in self.cache: return self.cache[key]
-        ok = [True] * self.C if free else (self.may[c] | (self.war[c] if not safe else False)).tolist(); foe = self.war[c].tolist(); hold, kind, slow, adj, xyz = self.hold, self.kindl, self.slowl, self.adj, self.xyz; R = self.w.radius; bx, by, bz = xyz[b]; ok[0] = True; best = {a: 0.}; came = {}; heap = [(0., a)]; done = set(); out = None
+        ok = [True] * self.C if free else (self.may[c] | (self.war[c] if not safe else False)).tolist(); foe = self.war[c].tolist(); hold, kind, slow, adj, xyz = self.hold, self.kindl, self.slowl, self.adj, self.xyz; R = self.w.radius; bx, by, bz = xyz[b]; ok[0] = True; best = {a: 0.}; came = {}; heap = [(0., a)]; done = set(); out = None; links, icy, shut = self.links, self.icy, self.shut(c)
         while heap:
             f, p = heapq.heappop(heap)
             if p in done: continue
@@ -1956,14 +2218,14 @@ class Sim(Arms, Space, Worlds):
                 while out[-1] != a: out.append(came[out[-1]])
                 out = out[-2::-1]; break
             done.add(p); g = best[p]; here = kind[p]
-            for q, km in adj[p]:
+            for q, km in adj[p] + [(q, 100.) for q, j in links.get(p, ()) if j not in shut] if here == 0 else adj[p]:          # canals and straits too
                 if q in done: continue
                 if kind[q] == 1:
                     h = hold[q]
                     if not ok[h] and q != b: continue
                     if not ok[h]: continue
                     cost = km / (6. * slow[q]) * (3. if foe[h] else 1.) + (12 if here == 0 else 0)
-                else: cost = km / 35. + (24 if here == 1 else 0)
+                else: cost = km / 35. * (3. if icy[q] else 1.) + (24 if here == 1 else 0)
                 d = g + cost
                 if d < best.get(q, 1e18): best[q] = d; came[q] = p; x, y, z = xyz[q]; dot = x * bx + y * by + z * bz; heapq.heappush(heap, (d + math.acos(max(-1., min(1., dot))) * R / 14., q))
         self.cache[key] = out; return out
@@ -1980,7 +2242,7 @@ class Sim(Arms, Space, Worlds):
         u, w = self.u, self.w; p = int(u["loc"][i])
         if u["kind"][i] > 4: u["nxt"][i], u["prog"][i], u["need"][i] = q, 0, self.haste(i, p, q); return
         km = next((k for r, k in self.adj[p] if r == q), 100.); u["nxt"][i], u["prog"][i] = q, 0; u["dug"][i] = 0
-        if w.kind[q] == 0: u["need"][i] = km / 35 + (24 if w.kind[p] == 1 else 0)
+        if w.kind[q] == 0: u["need"][i] = km / SAILS * (3. if self.icy[q] else 1.) + (24 if w.kind[p] == 1 else 0)
         else: u["need"][i] = km / (PACE[u["kind"][i]] * self.slow[q]) * (2.2 if self.war[u["owner"][i]][w.holder[q]] else 1.) + (12 if w.kind[p] == 0 else 0)
     def halt(self, i): self.route.pop(int(i), None); self.u["nxt"][i] = -1; self.u["prog"][i] = 0
     def dest(self, i): r = self.route.get(int(i)); return r[-1] if r else int(self.u["nxt"][i]) if self.u["nxt"][i] >= 0 else int(self.u["loc"][i])
@@ -2003,16 +2265,16 @@ class Sim(Arms, Space, Worlds):
     def retreat(self, i):
         u, w = self.u, self.w; p, c = int(u["loc"][i]), int(u["owner"][i]); best = None
         for q, km in self.adj[p]:
-            if w.kind[q] == 1 and self.co[c, w.holder[q]]:
+            if w.kind[q] == 1 and (self.co[c, w.holder[q]] or self.lets[w.holder[q], c]):
                 v = 6 * bool(self.pressed[q]) + sum(1 for r, _ in self.adj[q] if w.kind[r] == 1 and self.war[c, w.holder[r]]) + km / 200
                 if best is None or v < best[0]: best = (v, q)
         self.route.pop(i, None)
         if best is None or u["str"][i] < .08: self.gone(i); return
         self.hop(i, best[1]); u["need"][i] *= .7; u["back"][i] = True; u["ready"][i] = max(u["ready"][i], .05)
-    def gone(self, i):
+    def gone(self, i, why="was surrounded and is lost"):
         u = self.u; c = int(u["owner"][i]); u["alive"][i] = False; self.route.pop(i, None); self.lost[c] += MEN[u["kind"][i]] * u["str"][i]
-        for q in self.seats:
-            if q.c == c: self.to(c, f"The {self.title(i)} was surrounded and is lost", int(u["loc"][i]), False)
+        for q in self.seats if why else ():
+            if q.c == c: self.to(c, f"The {self.title(i)} {why}", int(u["loc"][i]), False)
             elif self.war[c, q.c]: self.to(q.c, f"{self.name(c)} lost its {self.title(i)}", int(u["loc"][i]), True)
     # ---- one hour
     def hour(self):
@@ -2023,7 +2285,7 @@ class Sim(Arms, Space, Worlds):
         if self.desk or self.t % 24 == 20: self.staff()
         if self.wars and len(A): g = kind < 5; self.battle(*(x[g] for x in (A, own, kind, loc, nxt, S, Rd, mv)))
         elif self.battles: self.battles = {}
-        m = np.flatnonzero(u["alive"][:n] & (u["nxt"][:n] >= 0) & (u["fought"][:n] != self.t)) if self.wars else A[mv]
+        m = np.flatnonzero(u["alive"][:n] & (u["nxt"][:n] >= 0) & ((u["fought"][:n] != self.t) | (u["con"][:n] > 0) & (u["kind"][:n] > 4))) if self.wars else A[mv]
         if len(m):
             u["prog"][m] += 1; u["ready"][m] = np.maximum(u["ready"][m] - .001, np.minimum(u["ready"][m], .5))
             for i in m[u["prog"][m] >= u["need"][m]].tolist(): self.arrive(i)
@@ -2034,6 +2296,8 @@ class Sim(Arms, Space, Worlds):
             while self.todo and time.perf_counter() < stop:
                 i = next(iter(self.todo)); to = self.todo.pop(i)
                 if u["alive"][i] and (u["kind"][i] > 4 or w.holder[to] > 0 and self.may[u["owner"][i], w.holder[to]]): self.order(i, to, safe=True)
+        if self.ferries: self.next_ferry()
+        if self.convoys: self.voyages()
         if self.going:
             stop = time.perf_counter() + .0015
             while self.going and time.perf_counter() < stop: self.go_home(self.going.pop())
@@ -2068,8 +2332,9 @@ class Sim(Arms, Space, Worlds):
         M = self.mods; pa = might[att] * ATTACK[kind[att]] * (1 + M["atk"][own[att]]) * np.where(kind[att] == 2, TANKS[ter[ai]], 1.) * np.where(w.kind[loc[att]] == 0, .5, 1.); eye = 1 + .05 * self.eyeon; pa *= eye[own[att], hold[ai]]; pd = might[df] * DEFEND[kind[df]] * eye[own[df], lead[di]] * (1 + M["def"][own[df]]) * (1 + .9 * u["dug"][A[df]]); na, nd = np.bincount(ai, minlength=B), np.bincount(di, minlength=B)
         ways = np.bincount(np.unique(ai.astype(np.int64) * 65536 + loc[att]) // 65536, minlength=B); PA = np.bincount(ai, pa, B) * np.minimum(1, (4 + 4 * ways) / na) * (1 + .15 * np.minimum(ways - 1, 4)); PD = np.bincount(di, pd, B) * np.minimum(1, 12 / np.maximum(nd, 1)) * COVER[ter] * (1 + .25 * self.fort[T])
         if self.sky.any(): PA += np.minimum(self.sky[T, 0], .6 * PA + .3); PD += np.minimum(self.sky[T, 1], .6 * PD + .3)          # planes help, but they cannot win alone
+        if self.convoys: PA += np.minimum(self.ship_guns(T, lead), .8 * PA + .3)
         # artillery reaches the next province, drones the one after that
-        sp = np.flatnonzero((kind >= 3) & ~mv & front)
+        sp = np.flatnonzero((kind >= 3) & ~mv & front & (S > .15))          # who has almost nothing left waits for new drones and guns
         if len(sp):
             key = T.tobytes()
             if getattr(self, "reach_key", None) != key:
@@ -2082,6 +2347,7 @@ class Sim(Arms, Space, Worlds):
             b = np.where(kind[sp] == 3, self.r1[loc[sp]], self.r2[loc[sp]]); k = b >= 0; sp, b = sp[k], b[k]
             if len(sp):
                 fire = might[sp] * FIRE[kind[sp]] * (1 + M["fire"][own[sp]] + M["drone"][own[sp]] * (kind[sp] == 4)); helps_d = self.co[own[sp], hold[b]]; helps_a = ~helps_d & self.co[own[sp], lead[b]]; fire = fire * np.where(kind[sp] == 4, 1 - np.clip(M["jam"][np.where(helps_d, lead[b], hold[b])], 0, .6), 1.); PA += np.bincount(b[helps_a], fire[helps_a], B); PD += np.bincount(b[helps_d], fire[helps_d], B); k = helps_a | helps_d; sp = sp[k]; I = A[sp]; np.subtract.at(self.stock[:, 4], own[sp], SHELLS[kind[sp]]); u["str"][I] -= np.where(kind[sp] == 4, .0012, .0002); u["dug"][I] = np.maximum(u["dug"][I], .2)
+        PA, PD = np.maximum(PA, 0), np.maximum(PD, 0)
         luck = 1 + .16 * np.sin(T * 12.9898 + self.t // 12 * 4.1414); hd = np.minimum(.011 * PA * luck / np.maximum(nd, 1), .07); ha = np.minimum(.011 * PD * (2 - luck) / na, .07); la, ld = ha[ai], hd[di]; I, J = A[att], A[df]
         u["ready"][I] -= la; u["str"][I] -= la * .13 * S[att]; u["ready"][J] -= ld; u["str"][J] -= ld * .11 * S[df]; u["fought"][I] = self.t; u["fought"][J] = self.t; u["dug"][I] = 0; np.subtract.at(self.stock[:, 4], own[att], SHELLS[kind[att]]); np.subtract.at(self.stock[:, 4], own[df], SHELLS[kind[df]] * .7); np.maximum(self.stock[:, 4], 0, out=self.stock[:, 4])
         self.lost += np.bincount(own[att], la * .13 * S[att] * MEN[kind[att]], self.C) + np.bincount(own[df], ld * .11 * S[df] * MEN[kind[df]], self.C); self.battles = {int(t): (int(l), int(h), float(x), float(y), int(a), int(d)) for t, l, h, x, y, a, d in zip(T, lead, hold, PA * luck, PD * (2 - luck), na, nd)}
@@ -2229,7 +2495,7 @@ class Sim(Arms, Space, Worlds):
         if self.human[c]:
             if len(k): self.ask(c, "lost", who=int(main), n=lost, boss=int(boss))
             else: self.seat_of(c).fallen = int(main)
-    def vanish(self, c): self.lord[c] = 0; self.pact[c] = self.pact[:, c] = self.guard[c] = self.guard[:, c] = False; self.crises = [q for q in self.crises if c not in q[:2]]; self.pays = [q for q in self.pays if c not in q[:2]]; [setattr(p, "missions", [q for q in p.missions if q[0] != c]) for p in self.seats]
+    def vanish(self, c): self.lord[c] = 0; self.pact[c] = self.pact[:, c] = self.guard[c] = self.guard[:, c] = False; self.crises = [q for q in self.crises if c not in q[:2]]; self.pays = [q for q in self.pays if c not in q[:2]]; self.lets[c] = self.lets[:, c] = False; self.gives = {k: v for k, v in self.gives.items() if c not in k}; [setattr(p, "missions", [q for q in p.missions if q[0] != c]) for p in self.seats]
     # ---- puppets: they govern themselves, but they pay, fight in your wars and make no alliances of their own
     def puppets(self, c): return np.flatnonzero(self.lord == c).tolist() if c else []
     def make_puppet(self, c, boss):
@@ -2415,6 +2681,7 @@ class Sim(Arms, Space, Worlds):
         j = self.joiners(a, b); help_ = sum(self.P[c] * (1. if self.nb[c, a] or self.nb[c, b] else .4) for c in j); return self.P[a] * (.45 if self.busy[a] else 1.) / (self.P[b] * (.7 if self.busy[b] else 1.) + 1.6 * self.reserves(b) + help_ + 1) * (.4 if self.dread[b] else .65 if any(self.dread[c] for c in j) else 1.)
     def nerve(self, a): return 1.15 + .65 * (1 - self.temper[a])          # the odds a country wants before it attacks
     def politics(self):                                    # every five days
+        self.help_days(); self.t // 24 % 30 < 5 and self.help_mind()
         self.reckon(); r, t, C, you = self.rng, self.t, self.C, self.human; self.mood = self.mood * .985 + self.noise() * 1.5; self.bond *= .997; guilty = np.zeros(C, bool); guilty[[q["a"][0] for q in self.wars]] = True; self.fear = np.maximum(0, self.fear - np.where(self.gov == 2, .05, .1) * ~guilty); self.rel += (self.target() - self.rel) * .04; self.rel[self.war] = -100; ok = np.triu(~self.war & ~self.pact & self.exists[:, None] & self.exists[None, :], 1); far = np.zeros((C, C), bool)
         for a, b in self.overseas: far[a, b] = True
         for c in np.flatnonzero(r.random(C) < .0035).tolist():
@@ -2747,7 +3014,7 @@ class Sim(Arms, Space, Worlds):
         for k, v in self.mods.items(): v[c] = GOVMODS[self.gov[c]].get(k, 0)
         F = self.tree(c)["focus"]
         for i in self.done.get(c, []):
-            for verb, v, _ in F[i]["does"]:
+            for verb, v, _ in F[i]["does"] if i in F else ():
                 if verb in LASTING: self.mods[verb][c] += v
         if hasattr(self, "wise"):                          # and what the AI of its continent can do
             for q in [a[3] for a in ABLE[:self.wise[c]]] + [FIRST] * bool(self.top[c]):
@@ -2913,7 +3180,7 @@ class Sim(Arms, Space, Worlds):
     def send_weapons(self, b):
         why = self.why_not_send(b)
         if why is None:
-            g, v = self.gift(b); me = self.me; self.stock[me] -= g; self.stock[b] += g; self.sent[int(b)] = self.t + 24 * 30; self.befriend(me, b, v, v * .6)
+            g, v = self.gift(b); me = self.me; self.stock[me] -= g; self.stock[b] += g; self.sent[int(b)] = self.t + 24 * 30; self.befriend(me, b, v, v * .6); self.to(b, f"{self.name(me)} sends you weapons", self.seat[me], True)
             for c in np.flatnonzero(self.war[b]).tolist(): c != me and not self.war[me, c] and self.befriend(me, c, -7, -4)
         return why
     def why_not_protect(self, b):
@@ -2983,7 +3250,7 @@ class Sim(Arms, Space, Worlds):
                 for kind in self.rng.permutation(5)[:3]:
                     if war or arming or self.bill[c] > 2 * WAGES[kind] * self.level[c]: self.train(c, int(kind))
     def command(self, c):                                  # every country at war looks at its front once in two days
-        u, n = self.u, self.n; k = np.flatnonzero(u["alive"][:n] & (u["owner"][:n] == c) & (u["job"][:n] > 0) & (u["kind"][:n] < 5))
+        u, n = self.u, self.n; k = np.flatnonzero(u["alive"][:n] & (u["owner"][:n] == c) & (u["job"][:n] > 0) & (u["kind"][:n] < 5) & (u["con"][:n] == 0))
         if not len(k): return
         if self.busy[c]:
             if len(k) > 11 and self.value(c, True) > .8 * self.value(c): k = k[u["num"][k] % 4 != 0]      # a quarter stays home as long as the country itself is safe
@@ -2992,24 +3259,100 @@ class Sim(Arms, Space, Worlds):
         H = self.w.holder; his = np.zeros(self.C, bool)
         if len(foes): his[list(foes)] = True
         else: his = self.war[c].copy()
-        at_war = bool((his & self.war[c]).any()); mine = self.co[c] if at_war else np.arange(self.C) == c; return mine[H[self.ea]] & his[H[self.eb]], mine, his, at_war
+        at_war = bool((his & self.war[c]).any()); mine = self.co[c] if at_war else np.arange(self.C) == c; more = his | self.lets[:, self.war[c]].any(1) & ~self.co[c] & (len(foes) == 0) if at_war else his; start = mine | self.lets[:, c] if at_war else mine; return start[H[self.ea]] & more[H[self.eb]], mine, his, at_war          # land of others where we may stand, and where the enemy may stand, belongs to the front too
+    def noose(self, E, his, epow, many_):                  # which provinces would surround enemy brigades? {province: how good}. For the largest groups at the front: the fewest places that cut every way home (a smallest cut)
+        H, w, best = self.w.holder, self.w, {}; S = E[many_[E] > 0]; S = S[self.pocket[S] == 0]; S = S[np.argsort(-many_[S], kind="stable")][:6]; foe = his[H]; foe[w.kind != 1] = False
+        for s in S.tolist():
+            hop = {s: 0}; ring = [s]; ends = set()
+            for d in range(1, 6):
+                new = []
+                for p in ring:
+                    for q, _ in self.adj[p]:
+                        if foe[q] and q not in hop: hop[q] = d; new.append(q)
+                ring = new
+            ends = {p for p, d in hop.items() if d == 5 or p != s and self.coast[p] and not self.noport[p]}
+            if self.coast[s] and not self.noport[s] or not ends: continue
+            cap = {p: 1 + min(3, int(epow[p] / 4)) for p in hop}; used = dict.fromkeys(hop, 0); flow = {}; got = 0
+            while got < 6:                                 # one more way from the group to its home; every province lets only a few through
+                came = {(s, 1): None}; line = [(s, 1)]; end = None
+                for p, out in line:
+                    if out:
+                        go = [((q, 0), 1) for q, _ in self.adj[p] if q in hop and q != s]
+                        if p != s and used[p] > 0: go.append(((p, 0), 0))
+                    else:
+                        go = [((p, 1), 0)] if used[p] < cap[p] else []; go += [((q, 1), 0) for q, _ in self.adj[p] if flow.get((q, p), 0) > 0]
+                    for x, _ in go:
+                        if x not in came:
+                            came[x] = (p, out)
+                            if x[1] and x[0] in ends: end = x; break
+                            line.append(x)
+                    if end: break
+                if not end: break
+                got += 1; x = end
+                while came[x] is not None:
+                    a, b = came[x], x; x = a
+                    if a[0] == b[0]: used[a[0]] += 1 if b[1] else -1
+                    elif a[1]: flow[(a[0], b[0])] = flow.get((a[0], b[0]), 0) + 1
+                    else: flow[(b[0], a[0])] -= 1
+            if got >= 6: continue
+            cut = [p for p in hop if (p, 0) in came and (p, 1) not in came]; caught = sum(float(many_[p]) for p in hop if (p, 1) in came)
+            if caught < 2 or not cut: continue
+            v = min(2., .35 * caught / sum(cap[p] for p in cut))
+            for p in cut: best[p] = max(best.get(p, 0.), v)
+        return best
+    def lifeline(self, c, P):                              # the shortest way through the enemy from surrounded land to our own: the provinces on it
+        H, w = self.w.holder, self.w; mine, foe = self.co[c], self.war[c]; g = self.piece[P[0]]; came = {int(p): None for p in P}; line = list(came); far = dict.fromkeys(line, 0)
+        for p in line:
+            for q, _ in self.adj[p]:
+                if q in came or w.kind[q] != 1: continue
+                if mine[H[q]] and self.pocket[q] == 0:
+                    way = []
+                    while p is not None and foe[H[p]]: way.append(p); p = came[p]
+                    return way[::-1], p
+                if (foe[H[q]] and far[p] < 4) or mine[H[q]] and self.piece[q] == g: came[q] = p; far[q] = far[p] + bool(foe[H[q]]); line.append(q)
+        return [], None
+    def break_out(self, c, ids, epow):                     # surrounded brigades gather at the place nearest to our own land and fight their way out; the longer they wait, the more they dare
+        u, w = self.u, self.w; stuck = ids[(self.pocket[u["loc"][ids]] == 2) & self.co[c][w.holder[u["loc"][ids]]]]; help_ = {}; out = []
+        for g in np.unique(self.piece[u["loc"][stuck]]).tolist():
+            I = stuck[self.piece[u["loc"][stuck]] == g]; way, at = self.lifeline(c, np.unique(u["loc"][I]))
+            if not way: continue
+            out.append(I)
+            help_[way[0]] = help_[way[-1]] = 1.5; there = I[(u["loc"][I] == at) & (u["nxt"][I] < 0)]; fit = there[(u["kind"][there] < 3) & (u["ready"][there] > .35)]; t = way[0]
+            pw = float((ATTACK[u["kind"][fit]] * u["str"][fit] * (.25 + .75 * u["ready"][fit])).sum()); d = float(epow[t]) * COVER[w.terrain[t]] * (1 + .25 * float(self.fort[t])); late = min(1., max(0, int(u["cut"][I].max())) / 8)
+            for i in I.tolist():
+                if u["loc"][i] != at and u["nxt"][i] < 0 and u["fought"][i] < self.t - 3: self.todo[i] = int(at)
+            if len(fit) and pw > (1.1 - .7 * late) * d: [self.order(i, t) for i in fit.tolist()]
+        return np.concatenate(out) if out else stuck[:0], help_
     def front(self, c, ids, foes, push, army=None):        # spread these brigades along the front and, if they should, attack where it looks good
-        u, w, n = self.u, self.w, self.n; H = w.holder; m, mine, his, at_war = self.edges(c, foes); push = push and at_war; ids = ids[~u["back"][ids]]; calm, aim, home = 1, None, None
+        u, w, n = self.u, self.w, self.n; H = w.holder; m, mine, his, at_war = self.edges(c, foes); push = push and at_war; ids = ids[~u["back"][ids] & (u["con"][ids] == 0)]; calm, aim, home = 1, None, None
         if army:
             calm = army["nerve"]; aim = self.vec[army["goal"]] if army["goal"] else None
             if army["part"] and m.any(): on = np.zeros(w.n, bool); on[self.section(army, np.unique(self.ea[m]))] = True; home = on if army["auto"] else None; m = m if army["auto"] else m & on[self.ea]
             on = np.zeros(w.n, bool); on[self.ea[m]] = True; self.placed[army["id"]] = int((on[u["loc"][ids]] & (u["nxt"][ids] < 0)).sum())
         if not len(ids): return
         if not m.any():
-            if push: self.landing(c, ids, his, aim)
+            if push: self.landing(c, ids, his, aim, army)
             return
-        F, inv = np.unique(self.ea[m], return_inverse=True); E = self.eb[m]; al = np.flatnonzero(u["alive"][:n] & (u["kind"][:n] < 5)); o = u["owner"][al]; h = al[his[o]]; epow = np.bincount(u["loc"][h], u["str"][h] * (.3 + .7 * u["ready"][h]) * DEFEND[u["kind"][h]] * (1 + .9 * u["dug"][h]), w.n); fr = al[mine[o]]
+        F, inv = np.unique(self.ea[m], return_inverse=True); E = self.eb[m]
+        if at_war and self.busy_sea(c):                    # who is on the other side of a sea comes with a convoy
+            sea = (w.kind[u["loc"][ids]] == 1) & ~np.isin((L := self.shores_of())[u["loc"][ids]], L[F]) & (u["nxt"][ids] < 0) & ~self.lets[w.holder[u["loc"][ids]], c]
+            if sea.any():
+                I = ids[sea]; ids = ids[~sea]; X = self.vec[u["loc"][I]].mean(0); t = int(F[np.argmax(self.vec[F] @ X)]); I = I[u["ready"][I] > .6]; I = I if self.human[c] or self.vec[t] @ X / np.linalg.norm(X) > math.cos(3000 / w.radius) else I[u["num"][I] % 2 == 0]; self.ferry(c, I, t, army)
+                if not len(ids): return
+        al = np.flatnonzero(u["alive"][:n] & (u["kind"][:n] < 5)); o = u["owner"][al]; h = al[his[o] | self.war[c][o]] if len(foes) == 0 else al[his[o]]; epow = np.bincount(u["loc"][h], u["str"][h] * (.3 + .7 * u["ready"][h]) * DEFEND[u["kind"][h]] * (1 + .9 * u["dug"][h]), w.n); fr = al[mine[o]]; net = {}
+        if push:                                           # who attacks also looks for ways to surround the enemy, and frees surrounded brigades. An army with a goal goes there first
+            stuck, help_ = self.break_out(c, ids, epow); net = self.noose(np.unique(E), his, epow, np.bincount(u["loc"][h], minlength=w.n)) if aim is None else {}; net.update(help_); len(stuck) and (ids := ids[~np.isin(ids, stuck)])
+            if not len(ids): return
         goal = np.where(u["nxt"][fr] >= 0, u["loc"][fr], u["loc"][fr]).copy()
         for j, i in enumerate(fr.tolist()):
             if i in self.todo: goal[j] = self.todo[i]
             elif u["nxt"][i] >= 0: goal[j] = self.dest(i)
         crowd = np.bincount(goal, minlength=w.n).astype(float)[F]; mygoal = dict(zip(fr.tolist(), goal.tolist())); where = {int(p): j for j, p in enumerate(F)}; want = .6 + np.bincount(inv, epow[E], len(F)) / 3 + self.worth[F] / 1.5e6; off = lambda p: np.arccos(np.clip((self.vec[p] @ aim.T).max(1), -1, 1)) * w.radius; gap = dict(zip(F.tolist(), off(F).tolist())) if aim is not None else {}
         if gap and at_war: dF = off(F); want = want * (1 + 2 * np.exp(-(dF - dF.min()) / 150))          # most brigades gather where the way to the goal is shortest
+        if net:
+            pull = np.zeros(len(F))
+            for a, b in zip(inv.tolist(), E.tolist()): pull[a] = max(pull[a], net.get(b, 0.))
+            want = want * (1 + .4 * pull)
         far = np.arccos(np.clip(self.vec[u["loc"][ids]] @ self.vec[F].T, -1, 1)) * w.radius
         if not self.human[c] and far.min() > 3000: ids = ids[:len(ids) // 2]; far = far[:len(ids)]
         idle = u["fought"][ids] < self.t - 3; away = 0. if home is None else .7 * ~home[F]          # armies on the same front help each other, but like their own part best
@@ -3030,30 +3373,40 @@ class Sim(Arms, Space, Worlds):
         plan = []
         for t, fs in sides.items():
             pw = sum(float(ATTACK[u["kind"][i]] * u["str"][i] * (.25 + .75 * u["ready"][i])) for f in fs for i in here.get(f, ())) * (1 + .15 * min(4, len(fs) - 1)) + 1.2 * sum(int(guns[f]) for f in fs)
-            if pw > 0: d = float(epow[t]) * COVER[w.terrain[t]] * (1 + .25 * float(self.fort[t])); step = (min(gap[f] for f in fs) - left[t]) / 60 if left else 0.; pw > 0 and (step > -.5 or len(fs) > 3) and plan.append((pw / (d + .2) + self.worth[t] / 4e6 + 2 * max(-1., min(1.5, step)), t, fs, pw, d))
+            if pw > 0: d = float(epow[t]) * COVER[w.terrain[t]] * (1 + .25 * float(self.fort[t])); step = (min(gap[f] for f in fs) - left[t]) / 60 if left else 0.; pw > 0 and (step > -.5 or len(fs) > 3) and plan.append((pw / (d + .2) + self.worth[t] / 4e6 + 2 * max(-1., min(1.5, step)) + net.get(t, 0.), t, fs, pw, d))
         plan.sort(reverse=True); odds = self.power_of(np.flatnonzero(mine)) / max(self.power_of(np.flatnonzero(his)), .1); quiet = min((self.t - q["moved"] for q in self.wars if c in q["a"] + q["d"]), default=0) / 24; bold = max(1.1, (1.45 if odds > .85 else 2.) - quiet / 90) if self.stock[c, 4] > 100 * len(ids) else 3.; bold *= (1.4, 1., .75)[calm]        # the weaker side only takes sure chances
         for v, t, fs, pw, d in plan[:40]:
             have = [i for f in fs for i in here.get(f, ())]
             if not have or pw < bold * d: continue
-            got = 0.; need = max(bold * d * 1.25, .5)
+            got = 0.; need = max(bold * d * (2.2 if net.get(t, 0) > .5 else 1.25), .5)          # to close a ring they come with everything they have there
             for f in fs:
                 g = here.get(f, []); spare = len(g) if count[f] - len(g) >= 1 else len(g) - 1 if d > 0 or len(sides) > 1 and len([1 for x in sides if f in sides[x]]) > 1 else len(g)
                 for i in sorted(g, key=lambda i: -ATTACK[u["kind"][i]])[:max(0, spare)]:
                     if got >= need: break
                     if self.order(i, t): got += float(ATTACK[u["kind"][i]] * u["str"][i]) * 1.1; g.remove(i); count[f] -= 1
-    def landing(self, c, ids, his, aim=None):                        # no common border: look for a badly guarded coast
+    def busy_sea(self, c): S = self.fleets(); return bool(self.war[c][self.u["owner"][S]].any())
+    def ferry(self, c, ids, to, army=None):                 # convoys are planned one after the other, so that no picture has to wait
+        j = army["id"] if army else 0
+        if len(ids) and not any(q[0] == c and q[3] == j for q in self.ferries): self.ferries.append((int(c), ids.tolist(), int(to), j))
+    def next_ferry(self):
+        u, w = self.u, self.w; c, ids, to, j = self.ferries.pop(0); ids = np.array(ids, int); ids = ids[u["alive"][ids] & (u["owner"][ids] == c) & (u["con"][ids] == 0) & (u["nxt"][ids] < 0)]; h = w.holder[to]
+        if not len(ids) or not (self.may[c, h] or self.war[c, h]): return
+        alone, n = self.voyage(c, ids, to, j)
+        for i in alone.tolist(): self.war[c, h] and self.order(i, to) or self.todo.__setitem__(i, to)
+    def landing(self, c, ids, his, aim=None, army=None):   # no common border: look for a badly guarded coast. An army of a player crosses as a whole when it has a goal there, otherwise one half of it
         u, w, n = self.u, self.w, self.n
-        if (self.t // 24 + c) % 12 or not self.coast[self.held(c)].any() if len(self.held(c)) else True: return
+        if any(v["c"] == c and v["army"] == (army["id"] if army else 0) and v["state"] < 4 for v in self.convoys): return
+        if (self.t // 24 + c) % 12 * (army is None) or not self.coast[self.held(c)].any() if len(self.held(c)) else True: return
         go = ids[(u["nxt"][ids] < 0) & (u["ready"][ids] > .8) & (w.kind[u["loc"][ids]] == 1)]
-        if len(go) < 5: return
+        if len(go) < (3 if army else 5): return
         T = np.flatnonzero(self.coast & his[w.holder])
         if len(T) and not self.human[c]: T = T[self.vec[T] @ self.vec[self.seat[c]] > math.cos((9000 if self.usual_[c, 7] else 3000) / w.radius)]          # only great navies cross an ocean
         if not len(T): return
-        al = np.flatnonzero(u["alive"][:n] & (u["kind"][:n] < 5) & his[u["owner"][:n]]); g = np.bincount(u["loc"][al], minlength=w.n)[T]; mid = self.vec[u["loc"][go]].mean(0) if aim is None else aim.mean(0); km = np.arccos(np.clip(self.vec[T] @ (mid / np.linalg.norm(mid)), -1, 1)) * w.radius; t = T[np.argmin(km / 400 + g * 3 - self.worth[T] / 2e6)]; near = go[np.argsort(-(self.vec[u["loc"][go]] @ self.vec[t]))][:max(5, len(go) // 4)]
+        al = np.flatnonzero(u["alive"][:n] & (u["kind"][:n] < 5) & his[u["owner"][:n]]); g = np.bincount(u["loc"][al], minlength=w.n)[T]; mid = self.vec[u["loc"][go]].mean(0) if aim is None else aim.mean(0); km = np.arccos(np.clip(self.vec[T] @ (mid / np.linalg.norm(mid)), -1, 1)) * w.radius; t = T[np.argmin(km / 400 + g * 3 - self.worth[T] / 2e6)]; t = T[np.argmax(self.vec[T] @ aim.mean(0))] if army and aim is not None else t; near = go[np.argsort(-(self.vec[u["loc"][go]] @ self.vec[t]))][:len(go) if army and aim is not None else max(5, len(go) // (2 if army else 4))]
         if not self.human[c]:                              # nobody sends soldiers over a sea full of enemy ships
             q = np.array([q for q, _ in self.adj[t] if w.kind[q] == 0] or [t]); e, f = self.cover_at(c, q)
-            if e.max() > .5 + 1.1 * f.max(): return
-        for i in near.tolist(): self.order(i, t)
+            if e.max() > .5 + 1.1 * f.max() + .4 * float(self.might(self.units(c, 1)).sum()): return
+        self.ferry(c, near, t, army)
     # ---- your armies: brigades that share one order (kind 0: none, 1: a part of the front, 2: the towns at home)
     def army(self, j): return next((a for a in self.armies if a["id"] == j), None)
     def in_army(self, j): u, n = self.u, self.n; return np.flatnonzero(u["alive"][:n] & (u["army"][:n] == j) & (u["owner"][:n] == self.me)) if j else np.zeros(0, int)
@@ -3120,6 +3473,10 @@ class Sim(Arms, Space, Worlds):
             ids = self.in_army(a["id"])
             if kind != 1 or foes != a["foes"]: a.update(goal=[], mark=[], push=False)
             a.update(kind=kind, foes=foes, part=part if len(G) < 2 else None, auto=False, was=False); u["job"][ids] = int(kind > 0); self.stamp += 1; self.placed.pop(a["id"], None)
+            for j in np.unique(u["con"][ids]).tolist():
+                v = self.trip(j)
+                if v and v["state"] == 0: self.leave_trip(ids[u["con"][ids] == j])
+                elif v and v["state"] < 4 and not kind: self.end_trip(v); ids = ids[self.w.kind[u["loc"][ids]] == 1]          # they turn back
             for i in ids.tolist(): self.todo.pop(i, None); kind or u["back"][i] or self.halt(i)
         if kind == 1 and not part: self.together(foes)
         elif kind == 1 and len(G) > 1: self.divide(G, np.array([p for p, v in part.items() if v], int), [p for p, v in part.items() if not v]); [a.update(part=dict(part)) for a in G if not a["part"]]          # a short line and many armies: the last ones help everywhere on it
@@ -3136,7 +3493,7 @@ class Sim(Arms, Space, Worlds):
         if a["was"] and not war: a.update(goal=[], mark=[], push=False)
         a["was"] = war
         if a["kind"] == 1 and not war and not (a["foes"] and self.edges(c, a["foes"])[0].any()): a.update(kind=0, foes=[], part=None, goal=[], mark=[], push=False); u["job"][ids] = 0; self.stamp += 1; return
-        ids = ids[u["job"][ids] > 0]
+        ids = ids[(u["job"][ids] > 0) & (u["con"][ids] == 0)]
         if a["kind"] == 2 and len(ids): self.guard_towns(ids)
         if a["kind"] != 1: return
         if a["goal"] and self.co[c][self.w.holder[a["goal"]]].mean() >= (.8 if len(a["goal"]) > 4 else 1): self.to(c, f"The {army_name(a)} has reached {self.where(a['goal'][len(a['goal']) // 2])}", a["goal"][len(a["goal"]) // 2], True); a.update(goal=[], mark=[], push=False); self.stamp += 1
@@ -3203,6 +3560,7 @@ class Sim(Arms, Space, Worlds):
             if kind == "pact": return not self.pact[me, who] and not self.war[me, who]
             if kind == "threat": return any(v[0] == who and v[1] == me for v in self.crises)
             if kind == "nato": return bool(b) and b is self.nato()
+            if kind == "passage": return not self.war[me, who] and not self.lets[me, who]
             if kind == "atomstart": return bool(self.atomon[who]) and not self.war[me, who]
             if kind == "atomstop": return bool(self.atomon[me]) and not self.war[me, who]
             if kind in ("orbit", "orbitin"): h = self.house_of(who if kind == "orbit" else me); return bool(h) and h["lead"] == (who if kind == "orbit" else me) and not self.house_of(me if kind == "orbit" else who) and not self.war[me, who]
@@ -3219,7 +3577,7 @@ class Sim(Arms, Space, Worlds):
         q = Seat(int(d["c"]), str(d["who"])[:16]); q.fallen = int(d["fallen"]); q.warned = set(d["warned"]); q.missions = [list(v) for v in d["missions"]]; q.sent = {a: v for a, v in d["sent"]}; q.upnext, q.forced, q.waits = d["next"], d["forced"], bool(d["waits"]); q.armies = self.unpack_armies(d["armies"]); return q
     def pack(self):
         k = self.units(None, None); r = lambda a, d=4: np.round(np.asarray(a, float), d).tolist(); u = {f: (r(self.u[f][k]) if self.F[f] is np.float32 else self.u[f][k].astype(int).tolist()) for f in self.F}; new = {int(a): j for j, a in enumerate(k)}
-        return dict(t=self.t, sea_sky=self.pack_arms(), space=self.pack_space(), worlds=self.pack_worlds(), S=r(self.S), quick=sorted(self.quick), storm=dict(self.storm), dark=r(self.dark), race=dict(brain=r(self.brain, 1), solo=r(self.solo, 1), gave=r(self.gave, 1), lone=np.flatnonzero(self.lone).tolist(), zeal=r(self.zeal, 2), moved={int(c): int(self.moved[c]) for c in np.flatnonzero(self.moved > 0)}, ahead=int(self.ahead), steps=self.steps.tolist(), past=self.past), money=r(self.money, 2), stock=r(self.stock, 2), pool=r(self.pool, 1), share=r(self.share), goal=r(self.goal), mix=r(self.mix, 1), service=self.service.tolist(), price=r(self.price), lost=r(self.lost, 0), other=r(self.other), aid=r(self.aid), numbers=self.numbers.tolist(), fort={int(p): float(self.fort[p]) for p in np.flatnonzero(self.fort)},
+        return dict(t=self.t, overseas=self.pack_overseas(), sea_sky=self.pack_arms(), space=self.pack_space(), worlds=self.pack_worlds(), S=r(self.S), quick=sorted(self.quick), storm=dict(self.storm), dark=r(self.dark), race=dict(brain=r(self.brain, 1), solo=r(self.solo, 1), gave=r(self.gave, 1), lone=np.flatnonzero(self.lone).tolist(), zeal=r(self.zeal, 2), moved={int(c): int(self.moved[c]) for c in np.flatnonzero(self.moved > 0)}, ahead=int(self.ahead), steps=self.steps.tolist(), past=self.past), money=r(self.money, 2), stock=r(self.stock, 2), pool=r(self.pool, 1), share=r(self.share), goal=r(self.goal), mix=r(self.mix, 1), service=self.service.tolist(), price=r(self.price), lost=r(self.lost, 0), other=r(self.other), aid=r(self.aid), numbers=self.numbers.tolist(), fort={int(p): float(self.fort[p]) for p in np.flatnonzero(self.fort)},
                     pact=[[int(a), int(b)] for a, b in zip(*np.nonzero(self.pact))], wars=[dict(q) for q in self.wars], blocs=[dict(q) for q in self.blocs], lord={int(c): [int(self.lord[c]), round(float(self.loyal[c]), 1), int(self.duty[c]), int(self.since[c])] for c in np.flatnonzero(self.lord)}, projects=[list(q) for q in self.projects], queue=[[int(v) for v in q] for q in self.queue], units=u, route={new[i]: [int(v) for v in v_] for i, v_ in self.route.items() if i in new}, news=self.news[-20:], fallen=self.fallen, warned=sorted(int(c) for c in self.warned),
                     people=r(self.people, 0), gdp=r(self.gdp), rel=squeeze(self.rel), old=squeeze(self.old), bond=squeeze(self.bond), mood=squeeze(self.mood), fear=r(self.fear, 1), temper=r(self.temper, 2), guard=[[int(a), int(b)] for a, b in zip(*np.nonzero(self.guard))], crises=[[int(v) for v in q] for q in self.crises], missions=[[int(v) for v in q] for q in self.missions],
                     pays=[list(q) for q in self.pays], asks=[dict(q) for q in self.asks], talk=self.talk, truce=[[*k, v] for k, v in self.truce.items() if v > self.t], cool=[[*k, int(v)] for k, v in self.cool.items() if v > self.t], sent=[[k, int(v)] for k, v in self.sent.items() if v > self.t], rest=self.rest.tolist(), focus=dict(done={int(c): " ".join(v) for c, v in self.done.items()}, now={int(c): list(q) for c, q in self.now.items()}, next=self.upnext, support=r(self.support, 1), spend=self.spend.tolist(), grief=r(self.grief, 0), cause=[[*k, v] for k, v in self.cause.items() if v > self.t], soft=[[*k, v] for k, v in self.soft.items() if v > self.t]), rule=dict(gov=self.gov.tolist(), party=r(self.party, 2), vote=self.vote.tolist(), unrest=r(self.unrest, 0), helped=self.helped, forced=self.forced, waits=self.waits, ads=self.ads, belief=round(self.belief, 4), paid=self.paid.tolist(), via=self.via.tolist(), trust=r(self.trust, 3)), armies=self.pack_armies(self.armies), who=self.at.who, seats=[self.pack_seat(q) for q in [*self.seats, *(self.away or {}).values()] if q is not self.at and q.c])
@@ -3241,7 +3599,8 @@ class Sim(Arms, Space, Worlds):
         self.quick = {int(c) for c in d.get("quick", ())}
         self.blocs = [dict(q, who=[int(c) for c in q["who"]]) for q in d["blocs"]] if "blocs" in d else [dict(name=n, lead=self.id[a], who=[self.id[q] for q in g.split(",")]) for n, a, g in BLOCS]          # before 0.7.1 alliances had no names
         self.wars = [dict(a=[int(v) for v in q["a"]], d=[int(v) for v in q["d"]], start=int(q["start"]), moved=int(q["moved"]), took=int(q["took"]), mark=[int(v) for v in q["mark"]], asked=int(q.get("asked", -9999)), called=[int(v) for v in q.get("called", [])]) for q in d["wars"]]; self.projects = [list(q) for q in d["projects"]]; self.queue = [list(q) for q in d["queue"]]; n = len(d["units"]["owner"]); size = max(4096, n * 2); self.u = {k: np.zeros(size, t) for k, t in self.F.items()}
-        for k in self.F: self.u[k][:n] = d["units"].get(k, 0) if k in ("army", "aim") else d["units"][k]
+        for k in self.F: self.u[k][:n] = d["units"].get(k, 0) if k in ("army", "aim", "cut", "con") else d["units"][k]
+        self.u["str"][:n], self.u["ready"][:n] = np.clip(self.u["str"][:n], .05, 1), np.clip(self.u["ready"][:n], 0, 1)          # before 1.3.0 drone brigades could fall below zero, and then their enemies grew stronger in every battle
         self.todo = {}; self.going = []; self.placed = {}; self.shared = {}; self.stamp += 1; self.armies = self.unpack_armies(d.get("armies", [])); self.at.who = str(d.get("who", ""))[:16]; self.away = {int(q["c"]): self.unpack_seat(q) for q in d.get("seats", ())}; self.start_politics()          # friends of a game together start as away
         if "rel" in d:                                     # games saved before 0.4.0 start with the relations of 2026
             self.people, self.gdp = np.array(d["people"], float), np.array(d["gdp"], float); self.rel, self.old, self.bond, self.mood = (unsqueeze(d[k], C) for k in ("rel", "old", "bond", "mood")); self.fear, self.temper = np.array(d["fear"], float), np.array(d["temper"], float); self.crises, self.missions = [list(q) for q in d["crises"]], [list(q) for q in d["missions"]]; self.pays = [list(q) for q in d["pays"]]; self.asks = [dict(q) for q in d["asks"]]
@@ -3259,6 +3618,8 @@ class Sim(Arms, Space, Worlds):
         self.n = n; self.route = {int(i): [int(v) for v in r] for i, r in d["route"].items()}; self.news = [tuple(q) for q in d["news"]]; self.fallen = int(d["fallen"]); self.warned = set(d.get("warned", [])); self.wary = None; self.battles = {}; q = d.get("race"); self.lone[:] = False; q or self.put_halls(True); self.plan_storm(np.random.default_rng([self.t, 2029]))          # games saved before 0.8.4 know nothing about the storm: it is still to come
         if "storm" in d: v = d["storm"]; self.storm = dict({k: int(v[k]) for k in ("at", "seen", "hit", "next", "fell")}, go=[int(c) for c in v["go"]], old=[int(c) for c in v["old"]]); self.dark = np.clip(np.array(d["dark"], float), 0, .9); need(len(self.dark) == C)
         self.start_arms(self.budget); q2 = d.get("sea_sky"); q2 and self.unpack_arms(q2)
+        if "overseas" in d: self.unpack_overseas(d["overseas"])
+        else: self.start_overseas(); self.u["con"][:] = 0; [self.aid.__setitem__(self.id[k], max(0., self.aid[self.id[k]] - v)) for k, v in FRIENDS_SEND.items()]          # before 1.4.0 nobody knew who sent these weapons
         self.friendly(); self.recount(); self.sup_v = -1; self.nb_v = -1; self.reckon(); q2 or self.put_forces(True); self.dread |= self.bombs > 0; self.market(); self.start_race()
         if q: self.brain, self.solo, self.gave, self.zeal = (np.array(q[k], float) for k in ("brain", "solo", "gave", "zeal")); self.lone[:] = False; self.lone[q["lone"]] = True; self.ahead, self.steps, self.past = int(q["ahead"]), np.array(q["steps"], int), [list(v) for v in q["past"]]; [self.moved.__setitem__(int(c), v) for c, v in q["moved"].items()]
         else: self.brain += np.bincount(self.cont, self.Dat * ~self.lone, 6) * self.t / 24; self.past = [self.sample()]; self.steps = np.searchsorted([a[0] for a in ABLE], grade(self.brain), "right")
@@ -3267,7 +3628,7 @@ class Sim(Arms, Space, Worlds):
         self.start_worlds("worlds" not in d)
         if "worlds" in d: self.unpack_worlds(d["worlds"])
         else: self.tech[[self.id[a] for a, t in KNOWS.items() if "landers" in t and self.exists[self.id[a]]], TECH["landers"]] = True          # games saved before 1.0.0
-        self.placing(); [self.remod(c) for c in range(1, C)]; self.recount(); self.market(); self.made = np.zeros((C, 5)); self.lack = np.zeros((C, 5)); self.interest = np.zeros(C); self.ad_bill(); self.bill = self.tax - self.services - self.wages + self.trade + self.other - self.advert
+        self.placing(); [self.remod(c) for c in range(1, C)]; self.recount(); self.market(); self.made = np.zeros((C, 5)); self.lack = np.zeros((C, 5)); self.interest = np.zeros(C); self.ad_bill(); self.bill = self.tax - self.services - self.wages + self.trade + self.other - self.advert; "overseas" in d or self.help_mind(True); self.flows()
 
 for k in ("asks", "papers", "missions", "talk", "sent", "news", "armies", "placed", "shared", "stamp", "owns", "upnext", "forced", "waits", "wary", "warned", "fallen"): setattr(Sim, k, property(lambda m, k=k: getattr(m.at, k), lambda m, v, k=k: setattr(m.at, k, v)))
 
@@ -3327,19 +3688,28 @@ def service(m, i): m.service[m.me] = i
 def spend(m, i): m.spend[m.me] = i
 @order(mine_, a_place)
 def send(m, ids, p):                                       # a brigade under your orders is no longer led by its army
-    far = [i for i in ids if m.u["kind"][i] > 4]; ids = [i for i in ids if m.u["kind"][i] < 5]; why = None
+    far = [i for i in ids if m.u["kind"][i] > 4]; ids = [i for i in ids if m.u["kind"][i] < 5]; why = None; v = m.trip(m.u["con"][ids[0]]) if ids and m.u["con"][ids[0]] else None
+    if v and v["state"] in (1, 2) and m.w.kind[p] == 1 and set(ids) == set(m.crew(v)[0].tolist()) and (m.may[m.me, m.w.holder[p]] or m.war[m.me, m.w.holder[p]]) and m.redirect(v, p): return None
+    m.leave_trip(far + ids)
     for i in far:                                          # ships and planes stay where you send them
         why = m.why_not_go(m.arm_of(i), m.me, p); m.todo.pop(i, None)
         if why is None: m.u["job"][i] = 0 if m.arm_of(i) == 1 else m.u["job"][i] & 11; why = None if m.steer(i, p) else "There is no way over the sea to get there"
     if far and not ids: return why
     h = int(m.w.holder[p]); need(m.w.kind[p] == 0 or m.may[m.me, h] or m.war[m.me, h]); ok = 0
-    for i in ids: m.todo.pop(i, None); m.u["job"][i] = 0; ok += m.order(i, p)
+    for i in ids: m.todo.pop(i, None); m.u["job"][i] = 0
+    alone, ok = m.voyage(m.me, ids, p)
+    for i in alone.tolist(): ok += m.order(i, p)
     if ids and not ok: return "There is no way to get there" if not m.u["back"][ids].all() else "They are retreating and do not listen yet"
 @order(mine_)
 def halt(m, ids):
+    for j in np.unique(m.u["con"][ids]).tolist():
+        v = m.trip(j)
+        if v and v["state"] in (1, 2, 3) and set(m.crew(v)[0].tolist()) <= set(ids): m.end_trip(v); ids = [i for i in ids if m.w.kind[m.u["loc"][i]] == 1]          # the whole convoy turns back
+    m.leave_trip(ids)
     for i in ids: m.u["job"][i] = 0; m.todo.pop(i, None); m.u["back"][i] or m.halt(i)
 @order(mine_, whole(0, 4))
 def task(m, ids, i):                                       # what ships and planes should do
+    m.leave_trip(ids)
     for j in ids:
         kd = m.u["kind"][j]
         if 4 < kd < 8 and i < 3: m.u["job"][j] = i; m.todo.pop(j, None); i or m.halt(j)
@@ -3413,6 +3783,15 @@ def guard(m, a): m.set_order(a, 2)
 @order(army_)
 def rest(m, a): m.set_order(a, 0)
 # the same orders for many at once: whole armies by their numbers, and single brigades
+@order(armies_, mine_, a_place)
+def cross(m, js, ids, p):                                  # over the sea to an enemy: the whole army lands there and goes on attacking by itself
+    h = int(m.w.holder[p]); need(m.w.kind[p] == 1 and m.coast[p] and m.war[m.me, h]); G = m.crowd(js, ids); m.set_orders(G, 1, [h]); n = 0
+    for a in G:
+        ids = m.in_army(a["id"]); a["push"] = True; v = m.trip(m.u["con"][ids[0]]) if len(ids) and m.u["con"][ids[0]] else None
+        if v and v["state"] in (1, 2) and set(ids.tolist()) == set(m.crew(v)[0].tolist()) and m.redirect(v, p): v["army"] = a["id"]; n += len(ids); continue
+        m.leave_trip(ids); alone, k = m.voyage(m.me, ids, p, a["id"]); n += k
+        for i in alone.tolist(): n += m.order(i, p)
+    return None if n else "There is no way over the sea to get there"
 @order(armies_, mine_, lands_, part_)
 def front_all(m, js, ids, foes, part): m.set_orders(m.crowd(js, ids), 1, foes, part)
 @order(armies_, mine_, places_, marks_)
@@ -3491,6 +3870,25 @@ def mission(m, c): return m.mission(c)
 def weapons(m, c): return m.send_weapons(c)
 @order(a_land)
 def protect(m, c): return m.protect(c)
+@order(a_land, whole(0, 3))
+def send_cash(m, c, j): need(c != m.me); return m.send_money(c, j)
+@order(a_land, whole(0, len(GIVE)), whole(0, len(GIVE)))
+def help_daily(m, c, x, y): need(c != m.me and not m.war[m.me, c]); m.set_help(m.me, c, x, y); m.flows()
+@order(a_land)
+def bloc_help(m, c): need(m.bloc(m.me) is not None and c != m.me); return m.ask_help(c)
+@order(a_land, yes_no)
+def bloc_stop(m, c, on): b = m.bloc(m.me); need(b is not None and b["lead"] == m.me and c in b.get("helps", [])); b["helps"].remove(c); [m.set_help(a, c, 0, 0) for a in b["who"] if (a, c) in m.gives and not m.human[a]]
+@order(a_land)
+def ask_way(m, c): need(c != m.me and not m.lets[c, m.me]); return m.ask_way(c)
+@order(a_land, yes_no)
+def allow_way(m, c, on): need(c != m.me and not m.war[m.me, c] and on != bool(m.lets[m.me, c])); (m.open_way if on else m.close_way)(m.me, c)
+def a_trip(m, v): need(type(v) is int); q = m.trip(v); need(q is not None and q["c"] == m.me); return q
+@order(a_trip, whole(0, 3))
+def convoy_guard(m, v, i): need(v["state"] == 0); v["guard"] = i; m.escort(v)
+@order(a_trip)
+def convoy_now(m, v): need(v["state"] == 0); v["go"] = True
+@order(a_trip)
+def convoy_off(m, v): m.end_trip(v)
 @order(a_land)
 def ask_pact(m, c):
     why = m.why_not_ally(c)
@@ -3567,6 +3965,7 @@ def answer(m, kind, who, yes):                             # your answer to a qu
     elif kind == "pact": (m.accept_pact(who), m.pact[me, who] and m.to(who, f"{m.name(me)} is now your ally", m.seat[me], True)) if yes and not m.busy[me] and not m.busy[who] else no("does not want an alliance with you")
     elif kind == "enter": b = m.bloc(me); return m.join_bloc(who, b) if yes and b else no("does not let you into the alliance")
     elif kind == "invite": b = m.bloc(who); return m.join_bloc(me, b) if yes and b else no("does not join your alliance")
+    elif kind == "passage": return m.open_way(me, who) if yes and not m.war[me, who] else no("does not let your troops through")
     elif kind == "freedom": return m.release(who) if yes else m.to(who, f"{m.name(me)} does not let you go", m.seat[me], False)
     elif kind in ("war", "follow") and yes: m.to_front()
     elif kind == "atomstart" and yes: r = m.demand(me, who); return None if r else "They refuse. A war against them would now cost you less trust"
@@ -4497,8 +4896,8 @@ class Line:
         try: self.sock.close()
         except OSError: pass
 # what travels. Brigades: every value of class Sim's table u. World: tables of the map and of all countries, OFTEN whenever they change, DAILY at most once a second. OWN: figures that only matter to the player of that country
-BRIGADES = dict(owner="<i2", kind="i1", loc="<i4", nxt="<i4", prog="<i4", need="<f4", str="<i2", ready="<i2", dug="<i2", sup="<i2", job="i1", back="i1", alive="i1", num="<i4", fought="<i4", army="<i2", aim="<i4")
-OFTEN = dict(holder="<i2", owner="<i2", scar="i1", bombs="<i2", atomon="i1", ban="i1", fort="<f4", S="<f4", tech="i1", sats="<i2", flown="<i2", room="<i2", pact="i1", guard="i1", lord="<i2", duty="i1", since="<i4", seat="<i4", gov="i1", lone="i1", top="i1", wise="i1", steps="i1", helps="i1", paid="i1", via="i1", service="i1", spend="i1", vote="<i4", moved="<i4")
+BRIGADES = dict(owner="<i2", kind="i1", loc="<i4", nxt="<i4", prog="<i4", need="<f4", str="<i2", ready="<i2", dug="<i2", sup="<i2", job="i1", back="i1", alive="i1", num="<i4", fought="<i4", army="<i2", aim="<i4", cut="<i2", con="<i4")
+OFTEN = dict(holder="<i2", owner="<i2", scar="i1", bombs="<i2", atomon="i1", ban="i1", fort="<f4", S="<f4", tech="i1", sats="<i2", flown="<i2", room="<i2", pact="i1", guard="i1", lets="i1", lord="<i2", duty="i1", since="<i4", seat="<i4", gov="i1", lone="i1", top="i1", wise="i1", steps="i1", helps="i1", paid="i1", via="i1", service="i1", spend="i1", vote="<i4", moved="<i4")
 DAILY = dict(navi="<f4", ruin="<f4", cutoff="<f4", atom="<f4", money="<f4", tax="<f4", support="<f4", people="<f8", gdp="<f4", party="<f4", unrest="<f4", trust="<f4", brain="<f8", solo="<f8", gave="<f8", gain="<f4", run="<f4", team="<f4", fear="<f4", temper="<f4", P="<f4", price="<f4", loyal="<f4", Fac="<f4", Pow="<f4", Dat="<f4", dues="<f4", dark="<f4", rel="i1")
 OWN = ("leave_", "voted", "wound", "stock", "pool", "share", "goal", "mix", "lost", "other", "aid", "bill", "made", "lack", "interest", "advert", "serving", "load", "need", "bought", "sold", "got", "power", "eff", "wages", "services", "trade", "arms", "strike", "grief", "level", "Out", "owned", "old", "bond", "mood", "rel", "money", "tax", "support", "party")
 WIDE = dict(stock=5, mix=5, made=5, lack=5, need=3, bought=3, sold=3, got=3, Out=3, party=6)
@@ -4638,7 +5037,7 @@ class Host:
     def head(self): t = self.g.clock; return dict(t=int(self.m.t), p=round(t.part, 3), s=t.speed, stop=bool(t.paused), wait=self.wait)
     def words(self, all_=False, daily=True):               # the parts of the world that are not tables
         m = self.m; d = dict(n=m.n, cap=len(m.u["owner"]), ahead=int(m.ahead), seats=[[int(q.c), q.who] for q in m.seats if q.c], battles=[[int(p), *map(int, b[:2]), round(b[2], 1), round(b[3], 1), *map(int, b[4:])] for p, b in m.battles.items()], crises=[[int(v) for v in q] for q in m.crises], blocs=[{k: v for k, v in b.items()} for b in m.blocs], quick=sorted(int(c) for c in m.quick), wars=[[q["a"], q["d"], q["start"]] for q in m.wars], storm=m.storm, clashes=m.clashes, strikes=m.strikes, blasts=m.blasts, nukes=m.nukes, loose=sorted(int(c) for c in m.loose), rising=m.rising, homes=m.homes, gaze={int(c): v for c, v in m.gaze.items() if v})
-        if daily: d.update(junk=round(m.junk, 1), far=m.pack_worlds(False))
+        if daily: d.update(junk=round(m.junk, 1), far=m.pack_worlds(False), gives=[[int(a), int(b), int(v[0]), int(v[1]), round(v[2], 1), round(v[3], 2)] for (a, b), v in m.gives.items()])
         if daily: d.update(now={int(c): [q[0], int(q[1]), 0] for c, q in m.now.items()}, past=m.past, moves=[[int(q["moved"]), int(q["took"])] for q in m.wars])
         if all_: return d
         out = {}
@@ -4665,7 +5064,7 @@ class Host:
         m = self.m; q = m.seat_of(p.c); row = own_row(m, p.c); parts = []
         if p.own is None: p.own = np.full(len(row), np.nan, "<f4")
         v = change("own", p.own, row); v and parts.append(v); pairs = lambda d: [[int(a), int(b), int(v)] for (a, b), v in d.items() if v > m.t and p.c in (a, b)]
-        d = dict(vote=m.asked_.get(p.c), asks=q.asks, papers=q.papers, missions=q.missions, talk=q.talk, sent=[[k, int(v)] for k, v in q.sent.items() if v > m.t], armies=m.pack_armies(q.armies), placed=[[int(a), int(b)] for a, b in q.placed.items()], next=q.upnext, forced=q.forced, waits=q.waits, fallen=int(q.fallen), projects=[list(v) for v in m.projects if v[0] == p.c], queue=[[int(x) for x in v] for v in m.queue if v[0] == p.c], study=[[int(v[0]), round(v[1], 1), round(v[2])] for v in m.study_.get(p.c, ())], flights=[[int(x) for x in v] for v in m.flights if v[0] == p.c or v[4] == p.c], ships=[[int(x) for x in v] for v in m.ships if v[1] == p.c], hunted=int(m.hunted[p.c]), ahead=m.headstart.get(p.c, 0.), done=m.done.get(p.c, []), truce=pairs(m.truce), cause=pairs(m.cause), soft=pairs(m.soft)); words = {}
+        d = dict(vote=m.asked_.get(p.c), convoys=[v for v in m.convoys if v["c"] == p.c], asks=q.asks, papers=q.papers, missions=q.missions, talk=q.talk, sent=[[k, int(v)] for k, v in q.sent.items() if v > m.t], armies=m.pack_armies(q.armies), placed=[[int(a), int(b)] for a, b in q.placed.items()], next=q.upnext, forced=q.forced, waits=q.waits, fallen=int(q.fallen), projects=[list(v) for v in m.projects if v[0] == p.c], queue=[[int(x) for x in v] for v in m.queue if v[0] == p.c], study=[[int(v[0]), round(v[1], 1), round(v[2])] for v in m.study_.get(p.c, ())], flights=[[int(x) for x in v] for v in m.flights if v[0] == p.c or v[4] == p.c], ships=[[int(x) for x in v] for v in m.ships if v[1] == p.c], hunted=int(m.hunted[p.c]), ahead=m.headstart.get(p.c, 0.), done=m.done.get(p.c, []), truce=pairs(m.truce), cause=pairs(m.cause), soft=pairs(m.soft)); words = {}
         for k, v in d.items():
             s = json.dumps(v, default=loose)
             if p.said.get(k) != s: p.said[k] = s; words[k] = json.loads(s)
@@ -4756,6 +5155,7 @@ class Guest:
         for k in ("clashes", "strikes", "blasts", "nukes", "rising", "homes", "junk"):
             if k in J: setattr(m, k, J[k])
         if "far" in J: m.unpack_worlds(J["far"])
+        if "gives" in J: m.gives = {(a, b): v for a, b, *v in J["gives"]}
         if "loose" in J: m.loose = set(J["loose"])
         if "gaze" in J: m.gaze = {int(c): v for c, v in J["gaze"].items()}
         if "wars" in J: m.wars = [dict(a=a, d=d, start=s, moved=s, took=0, mark=[s, 0]) for a, d, s in J["wars"]]
@@ -4767,7 +5167,7 @@ class Guest:
         if "battles" in J: m.battles = {q[0]: tuple(q[1:]) for q in J["battles"]}
         if land:
             w.version += 1; w.dirty = None if head.get("all") or w.dirty is None else w.dirty + np.concatenate(land).tolist(); P = m.P.copy(); m.reckon(); m.P = P
-        if names & {"pact"} or "wars" in J or "seats" in J: m.friendly()
+        if names & {"pact", "lets"} or "wars" in J or "seats" in J: m.friendly()
         if "rel" in names and self.own is not None and m.me: self.own_values(("rel",))
         if head.get("all"): self.stage = "ready"; g.close_lobby(); g.look_ < 3 or g.mode(0); g.tint(); g.p.redraw(); g.card_facts = None
         elif names & {"lord", "gov", "lone"} and g.tint(): g.p.redraw()
@@ -4798,6 +5198,7 @@ class Guest:
         for a, b in (("asks", "asks"), ("papers", "papers"), ("missions", "missions"), ("next", "upnext"), ("forced", "forced"), ("waits", "waits"), ("fallen", "fallen")):
             if a in J: setattr(q, b, J[a])
         if "talk" in J: q.talk = J["talk"]
+        if "convoys" in J: m.convoys = J["convoys"]
         if "vote" in J: m.asked_ = {m.me: J["vote"]} if J["vote"] else {}
         if "sent" in J: q.sent = {a: v for a, v in J["sent"]}
         if "armies" in J: new = m.unpack_armies(J["armies"]); old = {a["id"]: a for a in q.armies}; q.armies = [(old[a["id"]].update(a), old[a["id"]])[1] if a["id"] in old else a for a in new]; q.stamp += 1
@@ -5114,7 +5515,7 @@ LESSONS = (
     ("Train a brigade", "Open Army and click Infantry. A brigade needs people, weapons and some weeks. What your factories make for the army is in the panel Weapons.", lambda g: "Infantry" if g.tab == "Army" else "Army", lambda g, l: any(q[0] == g.country and q[1] < 5 for q in g.sim.queue)),
     ("One order for everybody", "Click All at the bottom left, or press Ctrl and A. Now every order goes to all your brigades. A click on a card chooses one army, and Shift and a click adds another one.", lambda g: "All", lambda g, l: len(g.sel) > 1 and len(g.sel) == len(g.sim.units(g.country))),
     ("A front line", "Choose All borders on the right. Your brigades spread out by themselves along the borders with countries that are not your allies. You can also choose Front line and click one country, or drag along a border.", lambda g: "All borders" if "All borders" in g.at else "All", lambda g, l: any(a["kind"] == 1 for a in g.sim.armies)),
-    ("War", "You declare war in the panel of a country. Then choose All, click the enemy under Front line, and Start the attack. A goal tells your armies where to go first. When you win, you choose the land that you keep. Look at the friends of a country before you attack it: they may help it, and the world trusts you less.", None, None),
+    ("War", "You declare war in the panel of a country. Then choose All, click the enemy under Front line, and Start the attack. A goal tells your armies where to go first. Brigades that you surround get no supplies and give up after about four weeks. When you win, you choose the land that you keep. Look at the friends of a country before you attack it: they may help it, and the world trusts you less.", None, None),
     ("There is more", "Sea and sky has ships, planes and air defence. In Government you see what your people want. AI race is about data centers. Space has rockets, satellites and stations. The key M takes you to the Moon and to Mars, where your people can live one day.", None, None),
     ("You know enough to start", "Everything else explains itself when you click it. Choose any of the 198 countries. A small one is harder, a large one has more to do.", None, None))
 class Lessons:
@@ -5534,6 +5935,7 @@ class Game(Lessons, Outside):
         out = np.array(out + [V[-1]]); return out / np.linalg.norm(out, axis=1)[:, None]
     def drawn(self, V):                                    # a line was drawn on the globe: a part of the front, or a goal
         m, w = self.sim, self.w; a = m.army(self.lead)
+        if self.aim == "sea": self.point_at(w.at(V[-1])); return
         if self.aim == "line":
             got = m.trace(V)
             if got: self.front_to(got[0], [list(got[1]), [int(v) for v in got[1].values()]])
@@ -5542,6 +5944,11 @@ class Game(Lessons, Outside):
             p = {w.at(v): 1 for v in V}; h = {q: int(w.holder[q]) for q in p if w.kind[q] == 1}; self.goal_at(a, [q for q, c in h.items() if c and not m.co[self.country, c]], V[::max(1, len(V) // 24)])
     def point_at(self, p):                                 # one click instead of a line: a whole border, or one place
         m, w, me = self.sim, self.w, self.country; a = m.army(self.lead); c = int(w.holder[p])
+        if self.aim == "sea":
+            if not c or w.kind[p] != 1 or not m.war[me, c]: self.say("Click a coast of an enemy"); return
+            if not m.coast[p]: k = m.held(c); k = k[m.coast[k]]; p = int(k[np.argmax(m.vec[k] @ m.vec[p])]) if len(k) else 0
+            if not p: self.say(f"{m.name(c)} has no coast"); return
+            self.aim = None; self.order_all("cross", int(p)); return
         if self.aim == "goal": self.goal_at(a, [p] if c and not m.co[me, c] else [], m.vec[[p]]); return
         if not c or c == me or not (m.war[me, c] or m.edges(me, (c,))[0].any()): self.say("Click a country that borders yours"); return
         self.front_to([c])
@@ -5558,6 +5965,8 @@ class Game(Lessons, Outside):
         self.aim = None; self.do("aim", a["id"], [int(p) for p in provs], V)
     def order_text(self, a, short=False):
         m = self.sim; war = m.in_war(a); to = m.where(a["goal"][len(a["goal"]) // 2]) if a["goal"] else ""
+        v = next((v for v in m.convoys if v["army"] == a["id"] and v["c"] == self.country and v["state"] < 4), None)
+        if v: return ("Gathers for the sea", "Goes on board", "Crosses the sea", "Lands")[v["state"]] if short else (f"Gathers near {m.where(v['port'])}", "Goes on board", f"Crosses the sea to {m.where(v['land'])}", f"Lands near {m.where(v['land'])}")[v["state"]]
         if a["kind"] == 2: return "Guards the towns"
         if not a["kind"]: return "Waits" if short else "Waits for your orders"
         who = listed([m.name(c) for c in a["foes"][:3]]); foe = f" with {who}" if a["foes"] else ""
@@ -5569,7 +5978,7 @@ class Game(Lessons, Outside):
         self.gazing = 0
         if self.tab == t: self.close_tab(); return
         if t == "Build" and self.here >= 0: self.go_world(-1, lambda: self.open(t)); return          # it needs the map of the Earth
-        self.close_tab(); self.byclick = False; self.tab = t; self.askwar = 0; self.resort = False; self.answer = ""; self.adverts, self.ad, self.aipick = False, (-1, 0), None
+        self.close_tab(); self.byclick = False; self.tab = t; self.askwar = self.helping = 0; self.resort = False; self.answer = ""; self.adverts, self.ad, self.aipick = False, (-1, 0), None
         if t == "Focus": q = self.sim.now.get(self.country); self.chose = q[0] if q else self.chose; self.sel = []; self.choose(0); self.aim = None; self.laid = None; self.slide_to = None
         if t == "Research": self.treeroam, self.roam = self.roam, (0., 0.); self.sel = []; self.choose(0); self.aim = None; self.laid = None; run = self.sim.study_.get(self.country); self.probe = self.probe or (TECHS[run[0][0]]["id"] if run else next((f["id"] for j, f in enumerate(TECHS) if self.sim.open_study(self.country, j)), ""))
         if t == "Space": self.homepick = 0
@@ -5580,6 +5989,7 @@ class Game(Lessons, Outside):
         if self.tab == "Build" and self.oldmode is not None: self.mode(self.oldmode); self.oldmode = None
         self.tab = None; self.plan = None; self.grabbed = None; self.target_ = 0
     walls = []                                             # where the panels of this picture end
+    deep = 0                                               # and how far down the one on the right goes
     aipick = None                                          # what is chosen in the AI panel: alone or together
     adverts, ad = False, (-1, 0)                           # is the propaganda panel open, and what is chosen there
     chose, roam, grabbed, slide_to, laid, slid = "", (0., 0.), None, None, None, 0.               # the focus you look at, how far the tree is pushed aside, and where it glides to
@@ -5589,7 +5999,7 @@ class Game(Lessons, Outside):
             if out[-1] and self.ui.width(out[-1] + " " + v, px, bold) > width: out.append(v)
             else: out[-1] = (out[-1] + " " + v).strip()
         return out
-    def choose(self, p): self.pick = 0 if p == self.pick or not p or self.w.kind[p] != 1 else p; self.facts = None; self.askwar = 0; self.answer = ""
+    def choose(self, p): self.pick = 0 if p == self.pick or not p or self.w.kind[p] != 1 else p; self.facts = None; self.askwar = self.helping = 0; self.answer = ""
     # ---- what stands on the screen
     plate = lid = None                                     # where the panel with the three small globes lies in this picture, and where it lay in the last one: it is painted under the letters, so nothing of the map may be written there
     def cities(self):
@@ -5634,6 +6044,8 @@ class Game(Lessons, Outside):
             if w.kind[p] == 1 and w.scar[p]: rows.append(("Damaged by a nuclear weapon", 16, RED, False))
             m = self.sim; b = m.battles.get(p); s_ = int(w.state[p])
             if b: rows.append((f"{m.name(b[0])} attacks with {many(b[4], 'brigade')}", 16, INK, False)); rows.append((f"{m.name(b[1])} defends with {many(b[5], 'brigade')}", 16, INK, False)); f = b[2] / max(b[2] + b[3], .01); rows.append(("The attackers are winning" if f > .56 else "The defenders are winning" if f < .44 else "Nobody is winning yet", 16, BRASS, False))
+            I = np.flatnonzero(m.u["alive"][:m.n] & (m.u["loc"][:m.n] == p) & (m.u["kind"][:m.n] < 5) & (m.u["cut"][:m.n] != 0)) if m.busy[w.holder[p]] else ()
+            if len(I) and len(m.seen_units(self.country, I)) and m.seen_units(self.country, I).any(): v = int(m.u["cut"][I].max()); rows.append((f"Surrounded, no supplies for {many(v, 'day')}" if v > 0 else "Surrounded, only the sea brings supplies", 16, INK if v < 0 else GREEN if m.war[self.country, m.u["owner"][I[0]]] else RED, False))
             if self.tab == "Build" and w.kind[p] == 1 and w.holder[p] == self.country:
                 rows.append((f"{many(m.S[s_, 0], 'factory', 'factories')}, room for {max(0, m.places(s_, int(w.holder[p])) - m.used_room(s_))} more", 16, INK, False)); rows.append((many(m.S[s_, 1], "power plant"), 16, INK, False))
                 if m.S[s_, 5] >= .5 or self.plan == HALL: rows.append((f"{many(m.S[s_, 5], 'data center')}, room for {max(0, m.halls(s_) - m.used_halls(s_))} more", 16, INK, False))
@@ -5747,7 +6159,11 @@ class Game(Lessons, Outside):
         for a, b, extra, col, tab in (("Money", cash(m.money[me]), cash(m.bill[me], True), RED if m.bill[me] < 0 else GREEN, "Economy"), ("Factories", big(m.Fac[me]), "short of goods" if short else "", RED, "Economy"), ("Ammunition", big(m.stock[me, 4]) + " t", "", DIM, "Weapons"), ("Free people", big(m.pool[me]), "", DIM, "Army"), ("Brigades", big(n), "", DIM, "Army"), ("Support", f"{m.support[me]:.0f}%", "strikes" if m.support[me] < 30 else "", RED, "Government")) if not m.fallen else ():
             v = ui.width(b, 18, True); e = ui.width(extra, 16) + 8 * k if extra else 0; W = max(v + e, ui.width(a, 15)) + 28 * k; over = x <= mx < x + W and y <= my < y + h; ui.box(x, y, W, h, OVER if over else PANEL, .95); ui.text(a, x + 14 * k, y + 7 * k, 15, DIM); ui.text(b, x + 14 * k, y + 26 * k, 18, INK, True); extra and ui.text(extra, x + 22 * k + v, y + 28 * k, 16, col); self.hot.append(((x, y, W, h), lambda tab=tab: self.tab == tab or self.open(tab))); x += W + 1
         hot = m.danger() if not m.fallen else []
-        if hot: a, b, left = hot[0]; t_ = f"{m.name(a)} prepares to attack"; e = f"about {many(max(1, left), 'day')} left"; W = max(ui.width(t_, 18, True), ui.width(e, 15)) + 31 * k; over = x <= mx < x + W and y <= my < y + h; ui.box(x + 7 * k, y, W, h, OVER if over else PANEL, .95); ui.box(x + 7 * k, y, 3 * k, h, RED); ui.text(e, x + 23 * k, y + 7 * k, 15, DIM); ui.text(t_, x + 23 * k, y + 26 * k, 18, RED, True); self.hot.append(((x + 7 * k, y, W, h), lambda a=a: self.about(a)))
+        if hot: a, b, left = hot[0]; t_ = f"{m.name(a)} prepares to attack"; e = f"about {many(max(1, left), 'day')} left"; W = max(ui.width(t_, 18, True), ui.width(e, 15)) + 31 * k; over = x <= mx < x + W and y <= my < y + h; ui.box(x + 7 * k, y, W, h, OVER if over else PANEL, .95); ui.box(x + 7 * k, y, 3 * k, h, RED); ui.text(e, x + 23 * k, y + 7 * k, 15, DIM); ui.text(t_, x + 23 * k, y + 26 * k, 18, RED, True); self.hot.append(((x + 7 * k, y, W, h), lambda a=a: self.about(a))); x += W + 8 * k
+        I = m.units(me) if not m.fallen else np.zeros(0, int); I = I[m.u["cut"][I] > 0]
+        if len(I):
+            t_ = f"{many(len(I), 'brigade')} surrounded"; e = f"no supplies for {many(int(m.u['cut'][I].max()), 'day')}"; W = max(ui.width(t_, 18, True), ui.width(e, 15)) + 31 * k
+            if x + W + 15 * k < c.w - (354 + 190 * bool(self.net)) * k: over = x <= mx < x + W + 7 * k and y <= my < y + h; ui.box(x + 7 * k, y, W, h, OVER if over else PANEL, .95); ui.box(x + 7 * k, y, 3 * k, h, RED); ui.text(e, x + 23 * k, y + 7 * k, 15, DIM); ui.text(t_, x + 23 * k, y + 26 * k, 18, RED, True); self.at["Surrounded"] = (x + 7 * k, y, W, h); self.hot.append(((x + 7 * k, y, W, h), self.go_ring))
         if m.talk: return self.watch_clock(x, y, h)
         x = 20 * k; bh = 38 * k; tabs = ("World",) if m.fallen else TABS + ("Admin",) * self.boss; X = [x]; [X.append(X[-1] + ui.width(a, 18, True) + 26 * k) for a in tabs]; ui.box(x, 86 * k, X[-1] - x, bh, PANEL, .95)
         for i, a in enumerate(tabs): self.button(a, X[i], 86 * k, X[i + 1] - X[i], bh, lambda a=a: self.toggle_admin() if a == "Admin" else self.open(a), self.admin if a == "Admin" else self.tab == a)
@@ -5788,7 +6204,7 @@ class Game(Lessons, Outside):
             key = list(GOVS) if self.look_ == 4 else [*CONTINENTS, ("On its own", LONECOL), ("No data center", (52, 58, 66))] if self.look_ == 5 else [("War", WARCOL), *((t, FEEL[i]) for i, t in enumerate(("Edge of war", "Hostile", "Cold", "Neutral", "Friendly", "Close"))), ("Ally", ALLYCOL)]; lw = bw * len(modes) / 4; lh = 24 * k; top = y - 12 * k - lh * 2 - 12 * k; ui.box(x, top, bw * len(modes), lh * 2 + 12 * k, PANEL, .95)
             for i, (t, col) in enumerate(key): lx, ly = x + 10 * k + i % 4 * lw, top + 6 * k + i // 4 * lh; ui.box(lx, ly + 6 * k, 12 * k, 12 * k, col); ui.text(t, lx + 18 * k, ly + 3 * k, 15, INK)
         for i, m in enumerate(modes): self.button(m, x + i * bw, y, bw, bh, lambda i=i: self.mode(i), i == (self.farlook if out else self.look_))
-        self.stage == "play" and modes and not self.sim.talk and self.globes(c.w - 20 * k, top - 6 * k)
+        self.stage == "play" and modes and not self.sim.talk and (out or self.deep < top - 100 * k) and self.globes(c.w - 20 * k, top - 6 * k)          # a long panel on a small screen covers them
         line = self.note[0] if self.time < self.note[1] else "" if self.adverts or look else self.hint()
         low = 72 * k if self.stage == "play" and not self.sim.talk and not self.sim.fallen else 0
         if line: ui.text(line, c.w / 2, c.h - 52 * k - low, 18, INK, side=.5, halo=.9)
@@ -5856,6 +6272,7 @@ class Game(Lessons, Outside):
         if self.sim.talk: return "Click the states you want to keep"
         if self.here >= 0 or self.flight: return ""
         if self.aim == "line": return "Drag along the border this army should hold, or click the country behind it. Right-click to cancel"
+        if self.aim == "sea": return "Click the coast where they should land. Right-click to cancel"
         if self.aim == "goal": return "Click the place this army should take, or drag a line it should reach. Right-click to cancel"
         if self.plan is not None: return f"Click {'a province' if self.plan == 5 else 'one of your states'} to build {thing(self.plan)} there" if self.plan != 2 else "Click one of your states that has oil"          # air defence is for a whole state too
         if self.target_ < 0: return "Click land that the enemy holds. Right-click to cancel"
@@ -5954,12 +6371,14 @@ class Game(Lessons, Outside):
             pos = np.stack([np.bincount(inv, P[:, j], M) for j in range(3)], 1); pos /= np.linalg.norm(pos, axis=1)[:, None]; all_, inv = np.unique(want * 64 + self.joining(A, want), return_inverse=True); M = len(all_); cnt = np.bincount(inv, minlength=M); pos, rest = self.glide(all_, inv, A, pos[np.searchsorted(keys, all_ // 64)], want); X, Y, face = c.screen(pos); ok = np.flatnonzero(face & (X > -40) & (X < c.w + 40) & (Y > 60 * k) & (Y < c.h + 30))[:500]
             if len(ok):
                 own1 = np.zeros(M, int); own1[inv] = own; kinds = np.zeros((M, 10)); np.add.at(kinds, (inv, u["kind"][A]), 1); st, rd = np.bincount(inv, u["str"][A], M) / cnt, np.bincount(inv, u["ready"][A], M) / cnt; chosen = np.zeros(m.n, bool); chosen[self.sel] = True; picked = np.bincount(inv, chosen[A], M) > 0; order = ok[np.argsort((own1[ok] == me) * 2 + picked[ok], kind="stable")]; N = len(order); H = 31 * k; num = cnt[order]; W = np.where(num == 1, 58, np.where(num < 10, 68, np.where(num < 100, 76, 84))) * k
-                group = all_[order] // 64 // 512 % 3; port = np.zeros(M, bool); port[inv] = w.kind[loc] == 1; x, y = X[order] - W / 2, Y[order] + np.where(group == 0, -(H + 9 * k), np.where(group == 1, np.where(port[order], H + 9 * k, -H / 2), 5 * k)); calm = rest(X, Y)[order]; x, y = np.where(calm, np.round(x), x), np.where(calm, np.round(y), y); l = self.lid or (0, 0, 0, 0); j = ~((x < l[0] + l[2]) & (x + W > l[0]) & (y < l[1] + l[3]) & (y + H > l[1])); j = j if j.any() else ~j; order, x, y, W, N = order[j], x[j], y[j], W[j], int(j.sum()); R, U, C = np.zeros((N, 10, 4)), np.zeros((N, 10, 4)), np.zeros((N, 10, 4)); dot = 3.5 / ui.S; U[:] = dot; FW, FH = ui.flags.size; sgn = [ui.symbol(j) for j in range(10)]; oo = own1[order]; rel = np.where((oo == me)[:, None], np.array(GREEN), np.where(m.war[me][oo][:, None], np.array(RED), np.where(m.co[me][oo][:, None], np.array(BLUE), np.array((128, 134, 142))))) / 255; am = np.bincount(inv, arm, M) / cnt; same = (own1 == me) & (am > 0) & (np.bincount(inv, arm * arm, M) / cnt - am * am < 1e-6)
+                group = all_[order] // 64 // 512 % 3; port = np.zeros(M, bool); port[inv] = w.kind[loc] == 1; x, y = X[order] - W / 2, Y[order] + np.where(group == 0, -(H + 9 * k), np.where(group == 1, np.where(port[order], H + 9 * k, -H / 2), 5 * k)); calm = rest(X, Y)[order]; x, y = np.where(calm, np.round(x), x), np.where(calm, np.round(y), y); l = self.lid or (0, 0, 0, 0); j = ~((x < l[0] + l[2]) & (x + W > l[0]) & (y < l[1] + l[3]) & (y + H > l[1])); j = j if j.any() else ~j; order, x, y, W, N = order[j], x[j], y[j], W[j], int(j.sum()); R, U, C = np.zeros((N, 13, 4)), np.zeros((N, 13, 4)), np.zeros((N, 13, 4)); dot = 3.5 / ui.S; U[:] = dot; FW, FH = ui.flags.size; sgn = [ui.symbol(j) for j in range(10)]; oo = own1[order]; rel = np.where((oo == me)[:, None], np.array(GREEN), np.where(m.war[me][oo][:, None], np.array(RED), np.where(m.co[me][oo][:, None], np.array(BLUE), np.array((128, 134, 142))))) / 255; am = np.bincount(inv, arm, M) / cnt; same = (own1 == me) & (am > 0) & (np.bincount(inv, arm * arm, M) / cnt - am * am < 1e-6)
                 for j in np.flatnonzero(same[order]): rel[j] = np.array(ARMYCOL[(round(am[order[j]]) - 1) % len(ARMYCOL)]) / 255
                 def put(j, dx, dy, ww, hh, col, a=1.): R[:, j] = np.stack([x + dx, y + dy, np.broadcast_to(ww, N), np.broadcast_to(hh, N)], 1); C[:, j, :3] = col; C[:, j, 3] = a
                 gold = np.array(BRASS) / 255; put(0, -2 * k, -2 * k, W + 4 * k, H + 4 * k, gold, picked[order]); put(1, 0, 0, W, H, np.array(PANEL) / 255); put(2, 0, 0, 4 * k, H, rel); fl = np.array([ui.flagat.get(w.countries[i]["tag"], (0, 0, 1, 1)) for i in oo], float); kk = np.minimum(20 * k / fl[:, 2], 15 * k / fl[:, 3]); put(3, 6 * k, 4 * k + (15 * k - fl[:, 3] * kk) / 2, fl[:, 2] * kk, fl[:, 3] * kk, 1.); U[:, 3] = np.stack([2 + fl[:, 0] / FW, 2 + fl[:, 1] / FH, 2 + (fl[:, 0] + fl[:, 2]) / FW, 2 + (fl[:, 1] + fl[:, 3]) / FH], 1)
-                sg = np.array([sgn[j] for j in kinds[order].argmax(1)], float); put(4, 29 * k, 4 * k, sg[:, 2], sg[:, 3], np.array(INK) / 255); U[:, 4] = np.stack([sg[:, 0], sg[:, 1], sg[:, 0] + sg[:, 2], sg[:, 1] + sg[:, 3]], 1) / ui.S; bw = W - 9 * k; put(5, 6 * k, 22 * k, bw, 2.5 * k, np.array(LINE) / 255); put(6, 6 * k, 22 * k, bw * st[order], 2.5 * k, np.array(GREEN) / 255); put(7, 6 * k, 26 * k, bw, 2.5 * k, np.array(LINE) / 255); put(8, 6 * k, 26 * k, bw * rd[order], 2.5 * k, gold)
+                sg = np.array([sgn[j] for j in kinds[order].argmax(1)], float); put(4, 29 * k, 4 * k, sg[:, 2], sg[:, 3], np.array(INK) / 255); U[:, 4] = np.stack([sg[:, 0], sg[:, 1], sg[:, 0] + sg[:, 2], sg[:, 1] + sg[:, 3]], 1) / ui.S; bw = W - 9 * k; put(5, 6 * k, 22 * k, bw, 2.5 * k, np.array(LINE) / 255); put(6, 6 * k, 22 * k, bw * np.clip(st[order], 0, 1), 2.5 * k, np.array(GREEN) / 255); put(7, 6 * k, 26 * k, bw, 2.5 * k, np.array(LINE) / 255); put(8, 6 * k, 26 * k, bw * np.clip(rd[order], 0, 1), 2.5 * k, gold)
                 wd = np.array([ui.word(str(v), 15, True) for v in cnt[order]], float); put(9, 53 * k, 1 * k, wd[:, 2], wd[:, 3], np.array(INK) / 255, cnt[order] > 1); R[:, 9, 0] = x + W - 3 * k - wd[:, 2]; U[:, 9] = np.stack([wd[:, 0], wd[:, 1], wd[:, 0] + wd[:, 2], wd[:, 1] + wd[:, 3]], 1) / ui.S
+                ring = (np.bincount(inv, u["cut"][A] > 0, M) > 0)[order]          # surrounded without supplies: a label on the counter, red for ours and green for theirs
+                if ring.any(): col = np.where(m.war[me][oo][:, None], np.array(GREEN), np.array(RED)) / 255; wx, wy, ww, wh = ui.word("Surrounded", 13, True); LW = np.maximum(W, ww + 10 * k); put(10, 0, -18 * k, LW, 18 * k, np.array(PANEL) / 255, ring); put(11, 0, -18 * k, LW, 2.5 * k, col, ring); put(12, 5 * k, -16 * k, ww, wh, col, ring); U[:, 12] = np.array([wx, wy, wx + ww, wy + wh]) / ui.S
                 ui.quads(R.reshape(-1, 4), U.reshape(-1, 4), C.reshape(-1, 4)); so = np.argsort(inv, kind="stable"); cut = np.concatenate([[0], np.cumsum(cnt)]); self.stacks = [((float(x[j]), float(y[j]), float(W[j]), H), A[so[cut[g]:cut[g + 1]]].tolist(), int(oo[j])) for j, g in enumerate(order.tolist())]
         if h < .6: self.jets()
         if m.strikes: self.missiles()
@@ -6029,7 +6448,7 @@ class Game(Lessons, Outside):
         if self.stage != "play" or not q.get("at"): return 0., 0., 0.
         d = (self.clock.hours + self.clock.part - q["at"]) / 24; return float(np.interp(d, (-3, 0, 12, 60), (0, 1, 1, 0))), float(min(1, m.dark.max() / .5)) if q["hit"] else 0., self.time % 6000
     def newsfeed(self):                                    # what just happened, bottom left; a click flies there
-        ui, k, c = self.ui, self.ui.k, self.cam; self.feed = [q for q in self.feed if q[3] > self.time]; y = c.h - 20 * k - (0 if self.sim.talk or self.sim.fallen else 66 * k); top = y - 34 * k * min(5, len(self.feed)); left = max([20 * k] + [b + 8 * k for a, b, v in self.walls if v > top and a < c.w - 400 * k]); self.walls = []          # beside a tall panel, never on top of it
+        ui, k, c = self.ui, self.ui.k, self.cam; self.feed = [q for q in self.feed if q[3] > self.time]; y = c.h - 20 * k - (0 if self.sim.talk or self.sim.fallen else 66 * k); top = y - 34 * k * min(5, len(self.feed)); left = max([20 * k] + [b + 8 * k for a, b, v in self.walls if v > top and a < c.w - 400 * k]); self.deep = max((v for a, b, v in self.walls if b > c.w - 290 * k), default=0); self.walls = []          # beside a tall panel, never on top of it
         for text, prov, good, until, times in reversed(self.feed[-5:]):
             text += f" ({times} times)" if times > 1 else ""
             w = ui.width(text, 17) + 28 * k; y -= 34 * k; x = left; over = x <= self.mouse[0] < x + w and y <= self.mouse[1] < y + 30 * k; a = min(1., (until - self.time) / 1.2); ui.box(x, y, w, 30 * k, OVER if over else PANEL, .94 * a); ui.box(x, y, 3 * k, 30 * k, RED if good is False else GREEN if good else DIM, a); ui.text(text, x + 14 * k, y + 4 * k, 17, INK, a=a); self.hot.append(((x, y, w, 30 * k), lambda p=prov: self.visit(p)))
@@ -6040,7 +6459,7 @@ class Game(Lessons, Outside):
         m.asks[:] = m.live_asks()
         if not m.asks or self.menu or m.talk or m.fallen: self.newspaper(); return
         q = m.asks[0]; who = q["who"]; name = m.name(who) if q["kind"] != "colony" else ""; s = Sheet(self, (c.w - 440 * k) / 2, 96 * k, 440); first = lambda yes, f=None: (q in m.asks and self.do("answer", q["kind"], q["who"], yes, then=lambda r: (r and self.say(r + "."), self.after())), q in m.asks and m.asks.remove(q), f and f()); done = lambda f=None: first(False, f)          # guests take the question away at once, the host hears the answer a moment later
-        pic = {"colony": "ask" + (FAR[m.base_of(who)["w"]] if q["kind"] == "colony" else ""), "call": "war", "war": "war", "follow": "war", "threat": "border", "pact": "alliance", "enter": "alliance", "invite": "alliance", "ceasefire": "handshake", "freedom": "puppet", "atomstart": "programme", "atomstop": "programme", "atomhit": "intercept" if q.get("stopped") else "atomhit", "orbit": "homeup", "orbitin": "homeup", "lost": "puppet" if q.get("boss") else "whiteflag"}.get(q["kind"], q["kind"]); s.news(pic)
+        pic = {"colony": "ask" + (FAR[m.base_of(who)["w"]] if q["kind"] == "colony" else ""), "call": "war", "war": "war", "follow": "war", "threat": "border", "pact": "alliance", "enter": "alliance", "invite": "alliance", "ceasefire": "handshake", "passage": "handshake", "freedom": "puppet", "atomstart": "programme", "atomstop": "programme", "atomhit": "intercept" if q.get("stopped") else "atomhit", "orbit": "homeup", "orbitin": "homeup", "lost": "puppet" if q.get("boss") else "whiteflag"}.get(q["kind"], q["kind"]); s.news(pic)
         if q["kind"] == "ceasefire":
             v = m.war_of(me, who); s.title(f"{name} offers a ceasefire", w.countries[who]["tag"]); s.para("Everyone would keep the land they hold now." + self.alone(v)); s.gap(); s.buttons([("Accept", lambda: first(True), True), ("Refuse", lambda: first(False), False)])
         elif q["kind"] == "call":
@@ -6067,6 +6486,7 @@ class Game(Lessons, Outside):
             s.row("Costs you", f"${v / (n + 1):.1f} m a day" + (f" instead of ${v / n:.1f} m" if q["kind"] == "orbitin" else "")); labs and q["kind"] == "orbit" and s.row("Brings you", f"research {.04 * min(5, labs):.0%} faster, support +1", GREEN); s.gap(); s.buttons([("Go on board" if q["kind"] == "orbit" else "Let them in", lambda: first(True), True), ("Refuse", lambda: first(False), False)])
         elif q["kind"] == "colony":
             b = m.base_of(who); w_ = b["w"]; f = m.free[w_]; s.title(f"{b['name']} wants to be free", w.countries[me]["tag"]); s.para(f"{b['pop']:.0f} people live there now, and many were born on {FARNAME[w_]}. They want to decide for themselves" + (f" and join {f['name']}." if f else ".")); s.para("If you let them go, they become a friend who trades with you. If you say no too often, they will leave in anger.", INK, 17); n = b["no"]; n and s.row("You said no", "once" if n == 1 else f"{n} times", RED, 150); s.row("Loyalty", f"{b['bond']:.0f}%", RED if b["bond"] < 30 else INK, 150); s.row("Costs and earnings", cash((lambda v: v["earn"] - v["cost"])(m.balance(b)), True) + " a day", INK, 150); s.gap(); s.buttons([("Let them go", lambda: first(True), True), ("Say no", lambda: first(False), False), ("Look at it", lambda: self.far_visit(w_, b["p"]), False)])
+        elif q["kind"] == "passage": s.title(f"{name} asks for a way through", w.countries[who]["tag"]); foes = [m.name(e) for e in np.flatnonzero(m.war[who])]; s.para("Their troops, ships and planes could use your land. " + (f"{listed(foes[:3])} would not like it and would have a reason for war against you." if foes else "They are not at war.")); s.row("Relations", *self.feel(who)); s.row("Their army", m.army_words(me, who)); s.gap(); s.buttons([("Let them through", lambda: first(True), True), ("Refuse", lambda: first(False), False)])
         elif q["kind"] == "freedom": s.title(f"{name} asks for freedom", w.countries[who]["tag"]); s.para("They are your puppet and want to govern themselves again. If you say yes, relations become better and the world trusts you more."); s.row("They pay you", f"{cash(-min(0, m.dues[who]))} a day"); s.gap(); s.buttons([("Set them free", lambda: first(True), True), ("Say no", lambda: first(False), False)])
         elif q["kind"] == "free": s.title(f"{name} breaks free", w.countries[who]["tag"]); s.para("They were your puppet, and now they want to govern themselves."); s.para("For one year, a war against them costs you only half as much trust.", INK, 17); s.row("Their army", m.army_words(me, who)); s.row("Your army", many(len(m.units(me)), "brigade")); s.gap(); s.buttons([("Let them go", lambda: done(), True), ("Show their country", lambda: done(lambda: self.about(who)), False)])
         elif q["kind"] == "follow": foe = m.name(q["foe"]); s.title(f"{foe} attacks your puppet {name}" if q["own"] else f"You follow {name} into a war", w.countries[who]["tag"]); s.para(f"You lead them, so you are at war with {foe} too." if q["own"] else f"You are their puppet, so you are at war with {foe} now."); s.gap(); s.buttons([("Armies to the front", lambda: first(True), True), ("Close", lambda: done(), False)])
@@ -6116,7 +6536,7 @@ class Game(Lessons, Outside):
         s.buttons([("Look at it", lambda: self.put_away(q, lambda: self.gaze_at(up["id"])), True) if up else ("Open research", lambda: self.put_away(q, lambda: self.open("Research")), True) if what in ("fusion", "astronaut") else ("Show me the place", go, True), ("Close", lambda: self.put_away(q), False)]); s.y -= 4 * k; s.put(day_text(START + timedelta(hours=q["t"])), s.l, s.y, 15, DIM); len(m.papers) > 1 and s.put(f"{len(m.papers) - 1} more news", s.r, s.y, 15, DIM, side=1); s.y += 18 * k; s.end()
     def from_space(self): self.close_tab(); self.to_earth(); self.trip = [0., (self.cam.lat, self.cam.lon, self.cam.height), (46, self.cam.lon, 1.9)]; self.anchor = None; self.spin[:] = 0
     def alone(self, q): a = q["a"] if self.country in q["a"] else q["d"]; return "" if a[0] == self.country else f" {self.sim.name(a[0])} would fight on without you."
-    def about(self, c): self.close_tab(); self.tab = "World"; self.askwar = 0; self.answer = ""; self.pick = int(self.sim.seat[c]); self.visit(self.pick, .3)
+    def about(self, c): self.close_tab(); self.tab = "World"; self.askwar = self.helping = 0; self.answer = ""; self.pick = int(self.sim.seat[c]); self.visit(self.pick, .3)
     def feel(self, c):                                     # how a country feels about you, in words and with a colour
         m = self.sim; v = m.rel[self.country, c]
         if m.war[self.country, c]: return "At war", RED
@@ -6140,6 +6560,23 @@ class Game(Lessons, Outside):
         if p < 0: self.far_visit(*far_at(p)); return
         if self.here >= 0 and p: self.go_world(-1, lambda: self.visit(p, h)); return
         if p: v = self.sim.vec[p]; la, lo = latlon(v); self.trip = [0., (self.cam.lat, self.cam.lon, self.cam.height), (la, lo, h if h > .16 else min(self.cam.height, h))]; self.anchor = None; self.spin[:] = 0
+    def ring_row(self, s, ids):                            # are some of them surrounded, and how long can they hold out?
+        u = self.sim.u; I = ids[u["cut"][ids] > 0]; sea = ids[u["cut"][ids] < 0]; which = lambda I: "" if len(I) == len(ids) else f"{len(I)} of them: "
+        if len(I):
+            left = np.maximum(0, np.ceil(np.log(.12 / np.maximum(u["sup"][I], .001)) / math.log(.65))) + np.maximum(1, np.ceil((u["str"][I] - .4) / STARVE)); s.row("Surrounded", f"{which(I)}no supplies for {many(int(u['cut'][I].max()), 'day')}", RED); s.para(f"Without help the first of them give up in about {many(int(left.min()), 'day')}.", RED)
+        elif len(sea): s.row("Surrounded", f"{which(sea)}only the sea brings supplies", BRASS)
+    def trip_rows(self, s, ids):                           # brigades and ships of a convoy: where it is and who protects it
+        m = self.sim; j = np.unique(m.u["con"][ids]); j = j[j > 0]; v = m.trip(j[0]) if len(j) == 1 else None
+        if not v: return
+        B, S = m.crew(v); to, st = m.where(v["land"]), v["state"]; s.head("Convoy"); s.row("Now", (f"Gathers near {m.where(v['port'])}", "Goes on board", f"On the way to {to}", f"Lands near {to}", f"Guards the coast near {to}")[st])
+        s.row("Protected by", many(len(S), "ship") if len(S) else "nobody", INK if len(S) else RED)
+        if st == 0: s.buttons([(t, lambda i=i: self.do("convoy_guard", v["id"], i, then=lambda r: self.after()), v["guard"] == i) for i, t in enumerate(("No ships", "Half", "All ships"))]); s.buttons([("Sail now", lambda: self.do("convoy_now", v["id"]), False), ("Call it off", lambda: self.do("convoy_off", v["id"]), False)])
+        elif st == 2: s.buttons([("Turn back", lambda: self.do("convoy_off", v["id"]), False)])
+    def behind_sea(self): m, me = self.sim, self.country; return [int(c) for c in np.flatnonzero(m.war[me]) if m.exists[c] and m.coast[m.held(c)].any() and not m.edges(me, (int(c),))[0].any()] if m.coast[m.held(me)].any() else []          # enemies behind a sea
+    def sea_option(self, s, away=False): self.behind_sea() and s.option("Choose another coast" if away else "Cross the sea", "click where they should land" if away else "click a coast of the enemy. Your ships go along", self.aim == "sea", lambda: setattr(self, "aim", None if self.aim == "sea" else "sea"))
+    def go_ring(self):                                     # to the surrounded brigades, and choose them
+        m = self.sim; I = m.units(self.country); I = I[m.u["cut"][I] > 0]
+        if len(I): p = int(np.bincount(m.u["loc"][I]).argmax()); I = I[m.vec[m.u["loc"][I]] @ m.vec[p] > math.cos(250 / self.w.radius)]; self.close_tab(); self.sel = I.tolist(); self.visit(p, .1)
     def brigades(self):                                    # the chosen army or brigades, under the clock
         if self.stage != "play" or not (self.sel or self.lead): return
         m, u, k = self.sim, self.sim.u, self.ui.k; ids = np.array([i for i in self.sel if u["alive"][i]], int)
@@ -6148,7 +6585,7 @@ class Game(Lessons, Outside):
         if not a and not len(ids): self.sel = []; return
         s.title(army_name(a) if a else m.title(ids[0]) if len(ids) == 1 else many(len(ids), "brigade"), col=army_col(a) if a else None)
         if len(ids) > 1 or a and len(ids): s.row("Brigades" if a else "Kinds", (f"{len(ids)}: " if a and len(ids) > 1 else "") + ", ".join(f"{int(v)}\u00a0{KINDS[j].lower()}" for j, v in enumerate(np.bincount(kd, minlength=5)) if v))
-        if len(ids): s.row("People", f"{big((MEN[kd] * st).sum())} of {big(MEN[kd].sum())}"); s.bar("Strength", float(st.mean()), GREEN); s.bar("Readiness", float(u["ready"][ids].mean()), BRASS); s.bar("Supplies", float(u["sup"][ids].mean()), BLUE)
+        if len(ids): s.row("People", f"{big((MEN[kd] * st).sum())} of {big(MEN[kd].sum())}"); s.bar("Strength", float(st.mean()), GREEN); s.bar("Readiness", float(u["ready"][ids].mean()), BRASS); s.bar("Supplies", float(u["sup"][ids].mean()), BLUE); self.ring_row(s, ids); self.trip_rows(s, ids)
         else: s.para("No brigades yet. The next ones you train come here.")
         if a: self.army_orders(s, a, ids)
         else:
@@ -6171,7 +6608,7 @@ class Game(Lessons, Outside):
     def crowd_orders(self, s, ids, many_):                 # one order for everybody who is chosen
         m = self.sim; js, loose = self.group(); G = [m.army(j) for j in js]; point = lambda t: lambda: setattr(self, "aim", None if self.aim == t else t); s.head("Orders for all of them" if many_ else "Orders")
         if loose and (many_ or m.armies): s.para(f"{'One brigade is' if len(loose) == 1 else f'{len(loose)} brigades are'} without the rest of the army. With an order they become an army of their own." if many_ else "With an order they become an army of their own.")
-        s.option("Front line", "drag along a border, or click a country", self.aim == "line", point("line")); self.quick_fronts(s); s.option("Goal", "click a place, or drag a line to reach", self.aim == "goal", point("goal")); s.option("Guard the towns", "spread out over your largest towns", bool(G) and not loose and all(a["kind"] == 2 for a in G) and not self.aim, lambda: (setattr(self, "aim", None), self.order_all("guard_all")))
+        s.option("Front line", "drag along a border, or click a country", self.aim == "line", point("line")); self.quick_fronts(s); s.option("Goal", "click a place, or drag a line to reach", self.aim == "goal", point("goal")); self.sea_option(s); s.option("Guard the towns", "spread out over your largest towns", bool(G) and not loose and all(a["kind"] == 2 for a in G) and not self.aim, lambda: (setattr(self, "aim", None), self.order_all("guard_all")))
         if not many_: s.gap(6); return
         war = bool(m.busy[self.country]); front = [a for a in G if a["kind"] == 1]; push = bool(front) and all(a["push"] for a in front); s.gap(8); s.buttons([(t, lambda i=i: self.order_all("nerve_all", i), bool(G) and all(a["nerve"] == i for a in G)) for i, t in enumerate(("Careful", "Normal", "Bold"))])
         if war or front: s.main(("Stop the attack" if war else "Do not attack") if push else "Start the attack" if war else "Attack when war begins", lambda: self.order_all("push_all", not push), war and not push)
@@ -6181,7 +6618,7 @@ class Game(Lessons, Outside):
         s.title(m.title(ids[0]) if one else many(len(ids), UNITS[arm])); one or s.row("Kinds", ", ".join(f"{int(v)}\u00a0{EVERY[j].lower()}" for j, v in enumerate(n) if v)); s.bar("Strength", float(st.mean()), GREEN); s.bar("Readiness", float(u["ready"][ids].mean()), BRASS)
         fight = (u["fought"][ids] >= m.t - 6).any(); places = {int(m.dest(i)) for i in ids}; to = self.spot_name(next(iter(places))) if len(places) == 1 else "several places"; port = w.kind[u["loc"][ids]] == 1; mend = (st < .995) & port & ~mv
         s.row("Now", "Fighting" if fight else (f"On the way to {to}" if mv.all() else "Some are on the way") if mv.any() else ("Repairs in " if mend.all() else "In ") + to, RED if fight else INK); mend.any() and s.row("Repairs", f"{cash(float(((1 - st) * COST[kd] * MEND)[mend].sum()))} until all is mended")
-        s.head("Task")
+        arm == 1 and self.trip_rows(s, ids); s.head("Task")
         if arm == 1:
             for i, (a, b) in enumerate(zip(SEA_TASKS, ("they stay where you send them", "in wars they protect your ports and transports", "in wars they stop trade and landings"))): s.option(a, b, bool((job == i).all()), lambda i=i: self.do("task", ids, i))
         else:
@@ -6243,10 +6680,10 @@ class Game(Lessons, Outside):
     def stop(self):
         self.do("halt", self.sel)
     def army_orders(self, s, a, ids):
-        m, k = self.sim, self.ui.k; war = m.in_war(a); s.row("Now", self.order_text(a), RED if a["push"] and war else INK); own = int((m.u["job"][ids] == 0).sum()) if a["kind"] else 0
-        if a["kind"] == 1 and len(ids): s.row("In place", f"{m.placed.get(a['id'], 0)} of {len(ids)}")
+        m, k = self.sim, self.ui.k; war = m.in_war(a); on = any(v["army"] == a["id"] and v["c"] == self.country and v["state"] < 4 for v in m.convoys); on or s.row("Now", self.order_text(a), RED if a["push"] and war else INK); own = int((m.u["job"][ids] == 0).sum()) if a["kind"] else 0
+        if a["kind"] == 1 and len(ids) and not on: s.row("In place", f"{m.placed.get(a['id'], 0)} of {len(ids)}")
         if own: s.row("On their own", f"{many(own, 'brigade')}, led by you"); s.buttons([("Call them back", lambda: self.do("form", ids, a["id"]), False)])
-        point = lambda t: lambda: setattr(self, "aim", None if self.aim == t else t); s.head("Orders"); s.option("Front line", "drag along a border, or click a country", self.aim == "line", point("line")); self.quick_fronts(s); s.option("Goal", "click a place, or drag a line to reach", self.aim == "goal", point("goal")); s.option("Guard the towns", "spread out over your largest towns", a["kind"] == 2 and not self.aim, lambda: (setattr(self, "aim", None), self.do("guard", a["id"])))
+        point = lambda t: lambda: setattr(self, "aim", None if self.aim == t else t); s.head("Orders"); away = on and len(ids) and bool((m.u["con"][ids] > 0).all()); away or (s.option("Front line", "drag along a border, or click a country", self.aim == "line", point("line")), self.quick_fronts(s), s.option("Goal", "click a place, or drag a line to reach", self.aim == "goal", point("goal"))); self.sea_option(s, away); away or s.option("Guard the towns", "spread out over your largest towns", a["kind"] == 2 and not self.aim, lambda: (setattr(self, "aim", None), self.do("guard", a["id"])))
         if a["kind"] == 1:
             s.gap(8); s.buttons([(t, lambda i=i: self.do("nerve", a["id"], i), a["nerve"] == i) for i, t in enumerate(("Careful", "Normal", "Bold"))]); go = lambda v: lambda: self.do("push", a["id"], v); s.main(("Stop the attack" if war else "Do not attack") if a["push"] else "Start the attack" if war else "Attack when war begins", go(not a["push"]), war and not a["push"])
         s.head("Army"); s.option("New brigades come here", "", a["join"], lambda: self.do("join", 0 if a["join"] else a["id"]), "Yes" if a["join"] else "No", h=30); s.gap(6)
@@ -6326,7 +6763,7 @@ class Game(Lessons, Outside):
         elif t == "Space": self.space_sheet(s)
         else:
             self.world_sheet(s); c = int(w.holder[self.pick]) if self.pick else 0
-            if c and c != me and not m.fallen and self.askwar != c: s.gap(4); s.buttons([("About this land", self.close_tab, False)])
+            if c and c != me and not m.fallen and self.askwar != c and self.helping != c: s.gap(4); s.buttons([("About this land", self.close_tab, False)])
         s.end((lambda: (self.close_tab(), self.choose(0))) if t == "World" and self.byclick else self.close_tab)
     # ---- the AI race
     def rank(self, j): g = grade(self.sim.brain); return RANKS[int((g > g[j]).sum())]
@@ -6679,7 +7116,7 @@ class Game(Lessons, Outside):
             if m.fallen:
                 if self.net: s.head("Go on playing"); s.para("Your country is gone, but you can lead another one: click a country that no player leads.", INK, 17)
                 return
-            s.head("Your country"); s.row("Distrust", f"{m.fear[me]:.0f} of 100", RED if m.fear[me] > 40 else INK); al, gu = np.flatnonzero(m.pact[me]).tolist(), np.flatnonzero(m.guard[me]).tolist(); (b := m.bloc(me)) and len(set(al) - set(b["who"])) == 0 or s.row("Allies", names(al) if al else "None"); gu and s.row("You protect", names(gu)); pr = np.flatnonzero(m.guard[:, me]).tolist(); pr and s.row("Protected by", names(pr))
+            s.head("Your country"); s.row("Distrust", f"{m.fear[me]:.0f} of 100", RED if m.fear[me] > 40 else INK); al, gu = np.flatnonzero(m.pact[me]).tolist(), np.flatnonzero(m.guard[me]).tolist(); (b := m.bloc(me)) and len(set(al) - set(b["who"])) == 0 or s.row("Allies", names(al) if al else "None"); gu and s.row("You protect", names(gu)); (hp := [b for a, b in m.gives if a == me]) and s.row("You help", names(hp, 3)); (hp := [a for a, b in m.gives if b == me]) and s.row("Helped by", names(hp, 3)); pr = np.flatnonzero(m.guard[:, me]).tolist(); pr and s.row("Protected by", names(pr))
             for b, left in m.missions: s.row("Diplomats", f"in {m.name(b)} for {many(left, 'day')}")
             b, boss = m.bloc(me), int(m.lord[me]); s.head(b["name"] if b else "Alliance")
             if self.answer: s.para(self.answer, BRASS, 17); s.gap(4)
@@ -6688,19 +7125,21 @@ class Game(Lessons, Outside):
                 if self.askwar == boss: s.para(f"They have {m.army_words(me, boss)}, you have {len(m.units(me))}. Their allies may help them.", RED, 17); s.buttons([("Begin the war", lambda: (setattr(self, "askwar", 0), self.do("rebel", then=lambda r: self.after())), True), ("Do not", lambda: setattr(self, "askwar", 0), False)])
                 else: s.buttons([("Ask for freedom", lambda: self.deal("You are free again", "ask_freedom"), True), ("Fight for it", lambda: setattr(self, "askwar", boss), False)])
             elif b:
-                s.row("Led by", "You" if b["lead"] == me else m.name(b["lead"])); s.row("Members", names(b["who"], 7)); s.para("Click a country on the globe to invite it." if b["lead"] == me else "All members help each other when somebody attacks.")
+                s.row("Led by", "You" if b["lead"] == me else m.name(b["lead"])); s.row("Members", names(b["who"], 3 if b.get("helps") else 7)); b.get("helps") and s.row("Helps", names(b["helps"], 3)); s.para("Click a country on the globe to invite it." if b["lead"] == me else "All members help each other when somebody attacks.")
                 if self.askwar == -1: s.para("All members would trust you less, and nobody has to help you any more.", RED, 17); s.buttons([("Leave it", lambda: (setattr(self, "askwar", 0), self.deal("You have left the alliance", "quit_bloc")), True), ("Stay", lambda: setattr(self, "askwar", 0), False)])
                 else: s.buttons([("Leave this alliance", lambda: setattr(self, "askwar", -1), False)])
             elif self.field == "bloc": s.para("What should it be called?"); s.entry("bloc"); s.buttons([("Found it", self.start_bloc, True), ("Cancel", lambda: setattr(self, "field", None), False)])
             else: s.para("Start an alliance of your own and invite others. All members help each other when somebody attacks."); s.gap(4); s.buttons([("Start an alliance", lambda: self.write_in("bloc", f"{self.capital(me)} Pact"), True)])
             pu = m.puppets(me)
             if pu:
-                s.head("Your puppets")
+                s.head("Your puppets"); top = 4 if any(me in k for k in m.gives) else 5
                 s.put("Loyalty", s.r - 104 * k, s.y - 30 * k, 15, DIM, side=1); s.put("A day", s.r, s.y - 30 * k, 15, DIM, side=1)
-                for p in pu[:5]: y = s.y; s.option(m.name(p), "", False, lambda p=p: self.about(p), f"+{cash(DUTY[m.duty[p]][1] * max(0, m.tax[p]))}", h=28); s.put(f"{m.loyal[p]:.0f}%", s.r - 104 * k, y + 3 * k, 17, RED if m.loyal[p] < 25 else INK, side=1)
-                if len(pu) > 5: s.para(f"and {len(pu) - 5} more")
+                for p in pu[:top]: y = s.y; s.option(m.name(p), "", False, lambda p=p: self.about(p), f"+{cash(DUTY[m.duty[p]][1] * max(0, m.tax[p]))}", h=28); s.put(f"{m.loyal[p]:.0f}%", s.r - 104 * k, y + 3 * k, 17, RED if m.loyal[p] < 25 else INK, side=1)
+                if len(pu) > top: s.para(f"and {len(pu) - top} more")
             return
-        s.title(m.name(c), w.countries[c]["tag"]); al, en = np.flatnonzero(m.pact[c]).tolist(), np.flatnonzero(m.war[c]).tolist(); s.row("Government", self.kind_text(c)); m.paid[c] >= 0 and s.row("Propaganda", f"{WAYS[m.via[c]][0]} for the {PARTIES[m.paid[c]][0].lower().replace('the ', '')}"); m.fallen or s.row("Relations", *self.feel(c)); m.fear[c] > 8 and s.row("Distrust", f"{m.fear[c]:.0f} of 100, for the wars it started", RED if m.fear[c] > 40 else INK); r = m.reserves(c); n = len(m.units(c)); knows = m.fallen or m.knows_army(me, c); s.row("Army", (m.army_words(me, c) if n else "None") + (f", and {r} more if attacked" if r and not m.busy[c] else "")); v = np.bincount(m.u["kind"][m.units(c, None)], minlength=10); v[5:].any() and knows and s.row("Sea and sky", ", ".join(many(int(q), t) for q, t in ((v[5:8].sum(), "ship squadron"), (v[8:].sum(), "air wing")) if q)); (at := self.atom_text(c)) and s.row("Nuclear", at, RED if m.bombs[c] or m.atomon[c] else INK); s.row("Industry", many(m.Fac[c], "factory", "factories")); m.Dat[c] >= .5 and s.row("Data centers", f"{big(m.Dat[c])}, " + ("keeps its AI for itself" if m.lone[c] else f"works with {CONTINENTS[m.cont[c]][0]}")); c in m.now and s.row("Focus", f"{m.tree(c)['focus'][m.now[c][0]]['name']}, {many(m.now[c][1], 'day')} left"); his, boss = m.bloc(c), int(m.lord[c]); who = self.player(c); who and s.row("Player", who, BRASS); boss and s.row("Puppet of", "You" if boss == me else m.name(boss), BRASS); his and s.row("Alliance", his["name"] + (", which they lead" if his["lead"] == c else "")); pu = m.puppets(c); pu and s.row("Puppets", names(pu, 5)); not (his and len(al) >= len(his["who"]) - 1 > 6) and s.row("Allies", names(al, 6) if al else "None"); pr = np.flatnonzero(m.guard[:, c]).tolist(); pr and s.row("Protected by", names(pr)); en and s.row("At war with", names(en), RED)
+        s.title(m.name(c), w.countries[c]["tag"])
+        if self.helping == c and not m.fallen and not m.war[me, c]: self.help_page(s, c); return
+        al, en = np.flatnonzero(m.pact[c]).tolist(), np.flatnonzero(m.war[c]).tolist(); s.row("Government", self.kind_text(c)); m.paid[c] >= 0 and s.row("Propaganda", f"{WAYS[m.via[c]][0]} for the {PARTIES[m.paid[c]][0].lower().replace('the ', '')}"); m.fallen or s.row("Relations", *self.feel(c)); m.fear[c] > 8 and s.row("Distrust", f"{m.fear[c]:.0f} of 100, for the wars it started", RED if m.fear[c] > 40 else INK); r = m.reserves(c); n = len(m.units(c)); knows = m.fallen or m.knows_army(me, c); s.row("Army", (m.army_words(me, c) if n else "None") + (f", and {r} more if attacked" if r and not m.busy[c] else "")); v = np.bincount(m.u["kind"][m.units(c, None)], minlength=10); v[5:].any() and knows and s.row("Sea and sky", ", ".join(many(int(q), t) for q, t in ((v[5:8].sum(), "ship squadron"), (v[8:].sum(), "air wing")) if q)); (at := self.atom_text(c)) and s.row("Nuclear", at, RED if m.bombs[c] or m.atomon[c] else INK); s.row("Industry", many(m.Fac[c], "factory", "factories")); m.Dat[c] >= .5 and s.row("Data centers", f"{big(m.Dat[c])}, " + ("keeps its AI for itself" if m.lone[c] else f"works with {CONTINENTS[m.cont[c]][0]}")); c in m.now and s.row("Focus", f"{m.tree(c)['focus'][m.now[c][0]]['name']}, {many(m.now[c][1], 'day')} left"); his, boss = m.bloc(c), int(m.lord[c]); who = self.player(c); who and s.row("Player", who, BRASS); boss and s.row("Puppet of", "You" if boss == me else m.name(boss), BRASS); his and s.row("Alliance", his["name"] + (", which they lead" if his["lead"] == c else "")); pu = m.puppets(c); pu and s.row("Puppets", names(pu, 5)); not (his and len(al) >= len(his["who"]) - 1 > 6) and s.row("Allies", names(al, 6) if al else "None"); pr = np.flatnonzero(m.guard[:, c]).tolist(); pr and s.row("Protected by", names(pr)); en and s.row("At war with", names(en), RED)
         for a, b, left in m.crises:
             if c in (a, b): s.para(f"{'They prepare' if a == c else m.name(a) + ' prepares'} for war against {'you' if b == me else 'them' if b == c else m.name(b)}. About {many(max(1, left), 'day')} left." + (f" {'They believe they can win.' if m.odds(a, b) >= m.nerve(a) else 'Right now they would not dare it.'}"), RED if b == me else BRASS, 17)
         if not m.fallen and m.sats[me].any() | m.tech[me, TECH["eyes"]] and not m.side_of(me)[c]:
@@ -6720,7 +7159,8 @@ class Game(Lessons, Outside):
         else:
             if self.answer: s.para(self.answer, BRASS, 17); s.gap(4)
             go = next((q for q in m.missions if q[0] == c), None); why = m.why_not_mission(c); s.option("Improve relations", f"your diplomats are there, {many(go[1], 'day')} left" if go else "diplomats for 60 days, about +15", bool(go), lambda: self.deal("Your diplomats are on their way", "mission", c), "" if go else cash(m.mission_cost()), dim=bool(why) and not go)
-            g, v = m.gift(c); s.option("Send weapons", "a tenth of everything you have in stock", False, lambda: self.deal("The weapons are on their way", "weapons", c), f"+{v:.0f}" if v >= .5 else "", dim=bool(m.why_not_send(c))); mine = m.bloc(me)
+            g, v = m.gift(c); s.option("Send weapons", "they get a tenth of everything in your stock", False, lambda: self.deal("The weapons are on their way", "weapons", c), f"+{v:.0f}" if v >= .5 else "", dim=bool(m.why_not_send(c))); mine = m.bloc(me)
+            s.option("Money, support, passage", self.help_words(c), False, lambda: (setattr(self, "helping", c), setattr(self, "answer", "")))
             if boss == me: self.puppet_rows(s, c); return
             if m.lord[me]:
                 s.para(f"You are a puppet of {m.name(m.lord[me])}. Alliances and wars are their decision."); return
@@ -6735,6 +7175,24 @@ class Game(Lessons, Outside):
             if up and up["lead"] == me and not his_up: why = m.why_not_board(up, c); s.option("Invite to your space station", why or "they share the costs and what the laboratories find", False, lambda: self.deal(f"{m.name(c)} is on board", "invite_up", c), dim=bool(why))
             if m.atomon[c] and not m.pact[me, c]: s.option("Demand that they stop", "their nuclear programme. If they refuse, a war costs you less trust", False, lambda: self.deal(f"{m.name(c)} stops its nuclear programme", "atom_demand", c), dim=m.sent.get(f"atom {c}", -1) > m.t)
             s.gap(8); s.main("Declare war", lambda: setattr(self, "askwar", c), False)
+    helping = 0                                            # the country whose page about help is open
+    def help_words(self, c):
+        m, me = self.sim, self.country; v = m.gives.get((me, c), (0, 0)); a = [cash(GIVE[v[0]] * max(0, m.tax[me])) + " a day"] * bool(v[0]) + [f"{GIVE[v[1]]:.0%} of your weapons"] * bool(v[1]) + ["you may pass"] * bool(m.lets[c, me]) + ["they may pass"] * bool(m.lets[me, c]); return ("now: " + ", ".join(a)) if a else "also every day, and a way through their land"
+    def help_page(self, s, c):                             # money, weapons every day, the help of your alliance, and a way through
+        m, me = self.sim, self.country; foes = [m.name(e) for e in np.flatnonzero(m.war[c])]; P = m.purse(); v = m.gives.get((me, c), (0, 0, 0., 0.)); few = lambda L, n=5: listed(L[:n] + [f"{len(L) - n} more"] * (len(L) > n)); s.row("Relations", *self.feel(c)); foes and s.row("At war with", few(foes, 3), RED)
+        if self.answer: s.para(self.answer, BRASS, 17); s.gap(4)
+        s.head("Send money"); s.buttons([(cash(x), lambda j=j: self.deal(f"{cash(P[j])} is on its way", "send_cash", c, j), False) for j, x in enumerate(P)]); r = [m.thanks(c, x) for x in P]; s.para("Relations " + ", ".join(f"+{x:.0f}" for x in r) + (". More again after a month" if m.sent.get(f"money {c}", -1) > m.t else ""))
+        s.head("Help them every day"); tell = lambda x, y: lambda: self.do("help_daily", c, x, y, then=lambda r: self.after()); s.para(f"Money, now {cash(GIVE[v[0]] * max(0., float(m.tax[me])))} a day" if v[0] else "Money, a share of your taxes", INK, 17); s.buttons([(f"{q:.0%}" if q else "None", tell(i, int(v[1])), v[0] == i) for i, q in enumerate(GIVE)]); s.para("Weapons, a share of what your factories make", INK, 17); s.buttons([(f"{q:.0%}" if q else "None", tell(int(v[0]), i), v[1] == i) for i, q in enumerate(GIVE)])
+        if not v[0] and not v[1]: s.para("They like you more every month" + (", their enemies less." if foes else "."))
+        who = sorted((a for a, b in m.gives if b == c and a != me), key=lambda a: -m.gdp[a]); who and s.row("Others who help", few([m.name(a) for a in who], 4)); b = m.bloc(me)
+        if b and c not in b["who"] and foes:
+            on = c in b.get("helps", []); s.option(f"{b['name']} helps them" if on else f"Ask {b['name']} to help them", ("click to end it" if b["lead"] == me else "its members send money and weapons") if on else "every member that likes them sends something", on, (lambda: self.deal("The alliance no longer helps them", "bloc_stop", c, False) if b["lead"] == me else None) if on else lambda: self.deal(f"{b['name']} helps {m.name(c)} now", "bloc_help", c))
+        s.head("Passage")
+        if m.pact[me, c] or m.co[me, c]: s.para("Allies may always pass through each other's land.")
+        else:
+            on, his = bool(m.lets[c, me]), bool(m.lets[me, c]); why = None if on else m.why_not_pass(me, c); s.option("Your troops may pass" if on else "Ask for a way through", "they and your ships and planes may use this land" if on else why or "your troops, ships and planes may use their land", on, None if on else lambda: self.deal(f"{m.name(c)} lets you through", "ask_way", c), dim=bool(why))
+            s.option("Their troops may pass your land" if his else "Let their troops through", "click to end it" if his else "their enemies get a reason for war against you", his, lambda: self.do("allow_way", c, not his, then=lambda r: self.after()))
+        s.gap(6); s.buttons([("Back", lambda: (setattr(self, "helping", 0), setattr(self, "answer", "")), False)])
     def capital(self, c): return next((q[0] for q in self.w.cities if q[4] and self.w.owner[q[5]] == c), self.sim.name(c))
     def puppet_rows(self, s, c):                           # your puppet: how loyal it is, what it pays, and what may become of it
         m = self.sim; s.gap(4); s.bar("Loyalty", m.loyal[c] / 100, RED if m.loyal[c] < 25 else GREEN if m.loyal[c] >= 60 else BRASS); s.para("They like a strong army behind them, good relations and low payments. Below 15% they may break free."); s.head("What they pay you"); s.buttons([(f"{n}, {v:.0%}", lambda i=i: self.do("set_duty", c, i), i == m.duty[c]) for i, (n, v, _) in enumerate(DUTY)]); s.para(f"{cash(DUTY[m.duty[c]][1] * max(0, m.tax[c]))} a day"); s.head("Their future"); why = m.why_not_join_land(c)
@@ -6834,7 +7292,7 @@ def selftest(part=None):                                  # part: "map", "war", 
     global SAVES, SETTINGS; import tempfile; SAVES = tempfile.mkdtemp(); SETTINGS = os.path.join(SAVES, "settings")                # never touches real saves or settings
     size = (1920, 1080); bad = []; t = time.time(); ctx, fbo = headless(size); ctx.error; g = Game(ctx, size, fbo); g.key = None; w = g.w; print(f"loading {time.time() - t:.1f} s, graphics card {ctx.info['GL_RENDERER']}")
     def check(ok, what): print(("ok    " if ok else "WRONG ") + what); ok or bad.append(what)
-    if part in ("war", "peace", "army", "focus", "rule", "race", "pact", "storm", "admin", "sea", "sky", "nuclear", "news", "together", "research", "space", "worlds", "easy"): dict(easy=easytest, worlds=worldstest, research=studytest, space=spacetest, news=newstest, sea=seatest, sky=skytest, nuclear=atomtest, together=togethertest, admin=admintest, storm=stormtest, pact=pacttest, war=simtest, peace=politest, army=armytest, focus=focustest, rule=ruletest, race=racetest)[part](g, check, {c["name"]: i for i, c in enumerate(w.countries)}, ctx); check(ctx.error == "GL_NO_ERROR", "no graphics error"); print("ALL GOOD" if not bad else f"{len(bad)} WRONG"); return not bad
+    if part in ("war", "peace", "army", "focus", "rule", "race", "pact", "storm", "admin", "sea", "sky", "nuclear", "news", "together", "research", "space", "worlds", "easy", "ring", "overseas", "help"): dict(overseas=overseastest, help=helptest, ring=ringtest, easy=easytest, worlds=worldstest, research=studytest, space=spacetest, news=newstest, sea=seatest, sky=skytest, nuclear=atomtest, together=togethertest, admin=admintest, storm=stormtest, pact=pacttest, war=simtest, peace=politest, army=armytest, focus=focustest, rule=ruletest, race=racetest)[part](g, check, {c["name"]: i for i, c in enumerate(w.countries)}, ctx); check(ctx.error == "GL_NO_ERROR", "no graphics error"); print("ALL GOOD" if not bad else f"{len(bad)} WRONG"); return not bad
     check(ctx.error == "GL_NO_ERROR", "no graphics error while loading"); lead = {w.countries[w.owner[c[5]]]["name"]: c[0] for c in w.cities if c[4]}; check(sum(c[4] for c in w.cities) == len(lead) and (lead["South Africa"], lead["Tanzania"], lead["Burundi"], lead["Bolivia"], lead["Hungary"]) == ("Pretoria", "Dodoma", "Gitega", "Sucre", "Budapest"), f"one right capital each for {len(lead)} countries"); cnt = np.bincount(w.map[::2, ::2].ravel(), minlength=w.n)
     check(int(w.map.min()) >= 1 and int(w.map.max()) < w.n, f"every pixel belongs to a province ({w.land} land, {w.sea} sea, {len(w.lakes)} lakes)")
     seen = np.unique(w.map); check(len(seen) == w.n - 1, "every province is somewhere on the map"); check(abs(w.area[1:].sum() / (4 * math.pi * w.radius ** 2) - 1) < 1e-3, "the provinces add up to the whole planet")
@@ -7267,7 +7725,7 @@ def togethertest(g, check, ids, ctx):                     # several players on t
     d = np.array(back[60:]); check(m.t > 40 and abs(h.clock.hours - g.clock.hours) <= 2, f"the clock of the friend keeps up ({g.clock.hours} and {h.clock.hours})"); check(d.min() > -1. and (d < -1e-6).mean() < .12, f"and runs evenly (steps {d.min():.2f} to {d.max():.2f} hours)"); g.clock.paused = True; same("after two days", ("Economy", "Army"))
     h.pause(); check(wait(lambda: not g.clock.paused), "the friend starts the clock"); h.pause(); check(wait(lambda: g.clock.paused and h.clock.paused), "and stops it")
     # ---- orders
-    n = h.sim; ids_ = n.units(de)[:3].tolist(); goal = next(int(p) for p in np.flatnonzero(w.holder[:w.land + 1] == de) if w.kind[p] == 1 and p not in n.u["loc"][ids_]); h.sel = ids_; h.send(goal); check(wait(lambda: all(n.route.get(i) or n.u["nxt"][i] >= 0 or n.u["loc"][i] == goal for i in ids_)) and all(m.u["nxt"][i] >= 0 or m.route.get(i) for i in ids_), "brigades of the friend march"); a = len(n.armies); h.sel = []; h.take_all(); h.order_all("guard_all"); check(wait(lambda: n.armies and all(q["kind"] == 2 for q in n.armies)), f"the friend gives one order to {a} armies"); h.sel = []; h.sel = ids_; h.form(None); check(wait(lambda: len(n.armies) == a + 1) and wait(lambda: h.lead), "and can become an army"); x = h.net.waiting; check(not x, "every order was answered")
+    n = h.sim; ids_ = n.units(de)[:3].tolist(); goal = next(int(p) for p in np.flatnonzero(w.holder[:w.land + 1] == de) if w.kind[p] == 1 and p not in n.u["loc"][ids_]); h.sel = ids_; h.send(goal); check(wait(lambda: all(n.route.get(i) or n.u["nxt"][i] >= 0 or n.u["loc"][i] == goal for i in ids_)) and all(m.u["nxt"][i] >= 0 or m.route.get(i) for i in ids_), "brigades of the friend march"); a = len(n.armies); i0 = int(m.units(de)[0]); m.u["cut"][i0] = 7; check(wait(lambda: n.u["cut"][i0] == 7), "the friend sees that a brigade is surrounded"); m.u["cut"][i0] = 0; h.sel = []; h.take_all(); h.order_all("guard_all"); check(wait(lambda: n.armies and all(q["kind"] == 2 for q in n.armies)), f"the friend gives one order to {a} armies"); h.sel = []; h.sel = ids_; h.form(None); check(wait(lambda: len(n.armies) == a + 1) and wait(lambda: h.lead), "and can become an army"); x = h.net.waiting; check(not x, "every order was answered")
     r = []; h.do("train", 0, then=r.append); wait(lambda: r); check(r == [None] and any(q[0] == de for q in m.queue), f"the friend trains a brigade {r}"); wait(lambda: len(n.queue) > 0, 2); check(len(n.queue) == sum(q[0] == de for q in m.queue), "and sees it"); r = []; h.do("focus", next(i for i, f in m.tree(de)["focus"].items() if m.why_not_focus(de, f) is None), then=r.append); wait(lambda: r); check(r == [None] and de in m.now and wait(lambda: de in n.now), f"the friend chooses a focus {r}")
     h.do("service", 2); h.do("spend", 0); wait(lambda: m.service[de] == 2 and m.spend[de] == 0); check(m.service[de] == 2 and m.spend[de] == 0 and m.service[hu] != 9, "laws change only in the own country"); same("after many orders")
     foe = int(m.units(hu)[0]); r = []; h.do("disband", [foe], then=r.append); wait(lambda: r); check(m.u["alive"][foe] and m.u["owner"][foe] == hu, "nobody gives orders to the brigades of others")
@@ -7295,6 +7753,10 @@ def togethertest(g, check, ids, ctx):                     # several players on t
     m.truce.clear(); m.cause.clear(); [m.pact.__setitem__(q, False) for q in ((de, slice(None)), (slice(None), de))]; cz = ids["Czechia"]; m.pact[cz] = m.pact[:, cz] = False; m.guard[:, cz] = False; h.do("attack", cz); wait(lambda: n.war[de, cz]); L = np.flatnonzero(w.holder == cz); w.give(L, de); [m.vanish(i) for i in m.units(cz).tolist()] if hasattr(m, "vanish") and m.vanish.__code__.co_argcount == 2 and False else None; g.clock.paused = False; g.clock.speed = 3; check(wait(lambda: n.talk, 25), "the friend has won and decides about the land"); t = m.t; g.clock.paused = False; turn(40, .02); check(m.t == t and h.net.wait.startswith("Peace talks") and g.net.wait, "peace talks stop the clock for everybody"); h.frame(); same("in peace talks", ())
     if n.talk: k = n.talk["mine"][:1]; h.claim(k[0]); check(wait(lambda: n.talk and n.talk["keep"] == k), "the friend chooses the land"); h.frame(); h.sign(); check(wait(lambda: not n.talk) and not m.seat_of(de).talk, "and signs"); check(wait(lambda: m.t > t, 4), "then time goes on")
     g.clock.paused = True; same("after the peace")
+    # ---- help for others, a way through and a convoy of the friend
+    b = float(m.money[ro]); h.do("help_daily", ro, 2, 1); h.do("send_cash", ro, 0); check(wait(lambda: m.money[ro] > b and (de, ro) in m.gives) and wait(lambda: n.gives.get((de, ro), [0])[0] == 2 and "money %d" % ro in n.sent), "the friend helps a country, and sees it"); m.pact[hu, de] = m.pact[de, hu] = False; m.rel[hu, de] = m.rel[de, hu] = 40; m.friendly(); quiet(); h.do("ask_way", hu); check(wait(lambda: any(q["kind"] == "passage" for q in m.seat_of(hu).asks)) and not m.lets[hu, de], "a player is asked before troops may pass"); g.do("answer", "passage", de, True); check(wait(lambda: n.lets[hu, de] and n.may[de, hu]) and not n.may[hu, de], "and both see the answer")
+    jp = ids["Japan"]; keep = m.pact.copy(), m.guard.copy(), m.rel.copy(); m.pact[de] = m.pact[:, de] = m.pact[jp] = m.pact[:, jp] = m.guard[:, jp] = m.guard[:, de] = False; m.friendly(); m.declare(de, jp); quiet(); port = max(np.flatnonzero((w.holder == de) & m.coast).tolist(), key=lambda p: w.lat[p]); B = [m.add(de, 0, port) for _ in range(5)]; quiet(); k = np.flatnonzero((w.holder == jp) & m.coast); h.sel = B; h.after(); h.frame(); check("Cross the sea" in h.at, "the friend can send an army over the sea"); h.aim = "sea"; h.point_at(int(k[0])); check(wait(lambda: n.convoys and m.convoys) and (m.u["con"][B] == m.convoys[0]["id"]).all() and wait(lambda: (n.u["con"][B] > 0).all()), "a convoy of the friend forms"); g.frame(); j = m.convoys[0]["id"]; h.do("convoy_guard", j, 2); check(wait(lambda: n.convoys and n.convoys[0]["guard"] == 2), "and gets all ships"); h.sel = B; h.after(); h.frame(); same("with a convoy", ("World", "Economy", None)); r = []; g.do("convoy_off", j, then=r.append); wait(lambda: r); check(len(m.convoys) == 1, "nobody else can call it off"); h.do("convoy_off", j); check(wait(lambda: not n.convoys and not m.convoys), "the friend can")
+    m.u["alive"][B] = False; m.ceasefire(m.war_of(de, jp)); m.lets[:] = False; m.pact[:], m.guard[:], m.rel[:] = keep; m.friendly(); m.asks.clear(); [q.asks.clear() for q in m.seats]; quiet()
     # ---- countries fall, their players go on
     def fall(c, by): m.declare(by, c); m.wish = lambda f, c, states, began, mild=1.: set(states); w.give(np.flatnonzero(w.owner == c), by); m.give_up(c); del m.wish
     bz = ids["Belgium"]; x = bots[-1]; x.line.tell("stand"); wait(lambda: len(m.seats) < 6, 2); at = ids["Portugal"]; h.do("quit_bloc"); wait(lambda: not n.bloc(de)); ch = ids["Switzerland"]
@@ -7323,7 +7785,7 @@ def pacttest(g, check, ids, ctx):                         # alliances with a nam
     # puppets: made in a peace, they pay, follow into wars and can break free
     m = fresh(de); m.pact[de] = m.pact[:, de] = False; m.pact[au] = m.pact[:, au] = False; m.friendly(); m.declare(de, au); k = m.land_of(au); w.give(k[: len(k) * 3 // 4], de); m.give_ups(); g.after(); g.frame(); q = m.talk; g.claim_all(True); g.frame(); check(not q["puppet"] and tap(lambda f: "puppet" in str(f.__code__.co_consts)) and not q["puppet"], "without land left there is no puppet"); g.claim_all(False); full = m.distrust(de, au, q["mine"]); g.frame()
     check(tap(lambda f: "puppet" in str(f.__code__.co_consts)) and q["puppet"] and m.distrust(de, au, [], puppet=True) < full * .6, f"a puppet costs less trust than all the land ({m.distrust(de, au, [], puppet=True):.0f} instead of {full:.0f})"); a = m.fear[de]; g.sign()
-    check(m.lord[au] == de and m.pact[au, de] and not m.busy[au] and m.fear[de] > a and all(w.holder[m.land_of(au)] == au) and m.gov[au] == m.gov[de], "Austria keeps its land and is a puppet of Germany"); m.day(); check(abs(m.dues[de] - .12 * m.tax[au]) < 1 and m.dues[au] < 0, f"it pays {cash(m.dues[de])} a day"); m.set_duty(au, 2); m.day(); check(abs(m.dues[de] - .2 * m.tax[au]) < 1, "you can ask for more")
+    check(m.lord[au] == de and m.pact[au, de] and not m.busy[au] and m.fear[de] > a and all(w.holder[m.land_of(au)] == au) and m.gov[au] == m.gov[de], "Austria keeps its land and is a puppet of Germany"); m.gives = {}; m.day(); check(abs(m.dues[de] - .12 * m.tax[au]) < 1 and m.dues[au] < 0, f"it pays {cash(m.dues[de])} a day"); m.set_duty(au, 2); m.day(); check(abs(m.dues[de] - .2 * m.tax[au]) < 1, "you can ask for more")
     g.after(); g.open("World"); g.pick = 0; g.frame(); g.pick = int(m.seat[au]); g.frame(); check("puppet" in m.why_not_ally(au) or True, "its panel can be drawn"); hung = [c for c in range(1, m.C) if m.lord[c]]; check(hung == [au] and g.tint() is not None, "the map shows it")
     m.pact[se] = m.pact[:, se] = False; m.friendly(); m.asks.clear(); m.declare(de, se); check(m.war[au, se], "when you go to war, your puppet follows"); check("puppet" in (m.why_not_ally(au) or "at war puppet"), "and makes no alliances"); q = m.war_of(de, se); m.ceasefire(q); check(not m.busy[au] and not m.busy[de], "your ceasefire is its ceasefire too")
     m.asks.clear(); like(m, ru, au, -80); m.declare(ru, au); check(m.war[ru, de] and [q["kind"] for q in m.asks] == ["follow"], "who attacks your puppet attacks you"); g.frame(); m.asks.clear(); m.ceasefire(m.war_of(ru, de)); check(not m.busy[au] and not m.busy[de], "and one ceasefire ends it for both")
@@ -7633,6 +8095,80 @@ def worldstest(g, check, ids, ctx):                        # the Moon and Mars: 
             for _ in range(20): g.cam.lon += .02; g.cam.update(); g.step(.01); g.frame(); ctx.finish()
             k[FARNAME[i], h] = (time.perf_counter() - t) * 50
     print("      milliseconds for a frame:", {a: round(b, 1) for a, b in k.items()}); check(max(k.values()) < 16, f"at most {max(k.values()):.1f} ms for a frame"); g.p.heaven.put = old; g.to_earth(); g.save(); check(read_saves(w)[de]["view"][2] <= 7, "saving works from anywhere"); check(ctx.error == "GL_NO_ERROR", "no graphics error")
+def ringtest(g, check, ids, ctx):                          # surrounded brigades: hunger, the sea, break-outs, generals who close rings, and what the player sees
+    w = g.w; de, pl, nz = ids["Germany"], ids["Poland"], ids["New Zealand"]; same = lambda q: w.kind[q] == 1 and w.holder[q] == pl
+    def world(me):                                         # Germany against Poland alone, without any brigades yet
+        m = a_world(g, me); m.pact[pl] = m.pact[:, pl] = m.guard[:, pl] = m.guard[pl] = m.pact[de] = m.pact[:, de] = False; m.declare(de, pl); [m.u["alive"].__setitem__(m.units(c, None), False) for c in (de, pl)]; m.stock[[de, pl]] = 6000; m.armies = []; m.asks.clear(); return m
+    def quiet(m): m.watch = {k: [c for c in v if c not in (de, pl)] for k, v in m.watch.items()}
+    def days(m, n, still=True, each=None):
+        for _ in range(int(n * 24)): still and quiet(m); m.asks.clear(); m.hour(); each and each()
+        [setattr(q, "papers", []) for q in m.seats]
+    m = world(de); S = m.seat[pl]; inner = [p for p in np.flatnonzero(w.holder[:w.land + 1] == pl).tolist() if p != S and not m.coast[p] and m.town[p] < 150000 and all(same(q) and q != S for q, _ in m.adj[p])]; p = min(inner, key=lambda q: m.vec[q] @ m.vec[S]); L = [q for q, _ in m.adj[p]]; heard = lambda m, t: any(t in q[1] for q in m.news)
+    # ---- hunger
+    w.give(L, de); P = [m.add(pl, 0, p) for _ in range(4)]; free = m.add(pl, 0, int(S)); u = m.u; days(m, 5); check(all(u["cut"][P] == 5) and u["cut"][free] == 0 and .05 < u["sup"][P[0]] < .2, f"surrounded for five days: {u['sup'][P[0]]:.0%} of the supplies are left"); check(heard(m, "You have surrounded 4 enemy brigades"), "you hear that you have surrounded them"); one = json.loads(json.dumps(m.pack())); days(m, 13); check(all(u["alive"][P]) and .5 < u["str"][P[0]] < .75, f"after 18 days they are weak ({u['str'][P[0]]:.0%}), but still fight"); days(m, 10); check(not any(u["alive"][P]) and u["alive"][free] and heard(m, "4 brigades of Poland"), "after 28 days they have given up")
+    b = Sim(w); b.me = de; b.unpack(one); check(b.u["cut"][:b.n].max() == 5, "a save remembers the days"); one["units"].pop("cut"); one["units"]["str"][0] = -1.2; one["units"]["ready"][0] = 15.4; b = Sim(w); b.me = de; b.unpack(one); check(not b.u["cut"].any() and b.u["str"][:b.n].min() >= .05 and b.u["ready"][:b.n].max() <= 1, "old saves open, and brigades below zero or above 100% are repaired")
+    m = world(pl); w.give(L, de); P = [m.add(pl, 0, p) for _ in range(4)]; u = m.u; days(m, 9); g.after(); g.frame(); check(heard(m, "4 brigades of yours near") and "Surrounded" in g.at, "you are warned about your own"); r = g.at["Surrounded"]; g.motion(r[0] + 9, r[1] + 9); g.press(r[0] + 9, r[1] + 9, 1); g.release(r[0] + 9, r[1] + 9); [g.step(.05) for _ in range(60)]; check(sorted(g.sel) == P, "a click on the warning chooses them"); said = []; old = g.ui.text; g.ui.text = lambda t, *a, **k: (said.append(str(t)), old(t, *a, **k))[1]; g.motion(960, 540); g.hover = p; g.frame(); g.ui.text = old; check(any("no supplies for 9 days" in t for t in said) and any("give up in about" in t for t in said), "the panel says how long they can hold out")
+    left = m.u["str"][P[0]]; w.give(L[:1], pl); days(m, 2); check(not u["cut"][P].any() and heard(m, "no longer surrounded"), "an open way ends it"); days(m, 12); check(u["sup"][P[0]] > .5 and u["str"][P[0]] > left, "and they recover"); g.sel = []; g.after(); g.frame(); check("Surrounded" not in g.at, "the warning is gone")
+    # ---- what is no pocket
+    m = world(nz); P = [m.add(pl, 0, p) for _ in range(3)]; w.give([S], de); days(m, 12); check(not m.u["cut"][P].any() and m.u["str"][P].min() > .95, "a country that has lost its capital does not starve"); shore = [q for q in np.flatnonzero(w.holder[:w.land + 1] == pl).tolist() if m.coast[q] and q != S and sum(same(x) for x, _ in m.adj[q]) >= 3 and all(w.kind[x] == 0 or same(x) and x != S for x, _ in m.adj[q])]; q = shore[len(shore) // 2]; sea = next(x for x, _ in m.adj[q] if w.kind[x] == 0)
+    for ships in (0, 4):
+        m = world(nz); w.give([x for x, _ in m.adj[q] if w.kind[x] == 1], de); P = [m.add(pl, 0, q) for _ in range(3)]; X = [m.add(de, 6, sea) for _ in range(ships)]; u = m.u; days(m, 12, each=lambda: (u["loc"].__setitem__(X, sea), u["nxt"].__setitem__(X, -1))); check((u["cut"][P].min() > 9 and u["sup"][P].max() < .1) if ships else (u["cut"][P] == -1).all() and u["sup"][P].min() > .7, "enemy ships stop the supplies of a pocket at the coast" if ships else "without enemy ships the sea brings supplies")
+    # ---- drones
+    m = world(nz); near = next(x for x in L if same(x)); u = m.u; D = [m.add(pl, 4, near) for _ in range(3)]; u["str"][D] = .2; F = [m.add(pl, 0, p) for _ in range(6)]; w.give([x for x in L if x != near][:2], de); G = [m.add(de, 0, x) for x in [x for x in L if x != near][:2] for _ in range(4)]; m.stock[pl, 3] = 0; top = []
+    for t in range(24 * 14): quiet(m); m.asks.clear(); m.stock[pl, 3] = 0; t % 24 or [m.order(i, p) for i in G if u["alive"][i] and u["nxt"][i] < 0 and u["ready"][i] > .4]; m.hour(); top.append((float(u["ready"][:m.n].max()), float(u["str"][:m.n].min())))
+    check(max(v[0] for v in top) <= 1 and min(v[1] for v in top) > 0, f"drone brigades never fall below zero ({u['str'][D].min():.0%}), and nobody gets above 100%")
+    # ---- generals
+    m = world(nz); w.give(L, de); P = [m.add(pl, 1, p) for _ in range(6)]; [m.add(de, 0, x) for x in L]; days(m, 14, False); check(sum(bool(m.u["alive"][i]) and m.pocket[m.u["loc"][i]] != 2 for i in P) >= 5, "a computer general breaks out of a weak ring")
+    m = world(nz); neck = max(L, key=lambda x: m.vec[x] @ m.vec[S]); w.give([x for x in L if x != neck], de); P = [m.add(pl, 0, p) for _ in range(5)]; on, _, his, _ = m.edges(de); E = np.unique(m.eb[on]); n = m.n; u = m.u; k = np.flatnonzero(u["alive"][:n] & (u["owner"][:n] == pl)); power = np.bincount(u["loc"][k], u["str"][k] * 1.5, w.n); net = m.noose(E, his, power, np.bincount(u["loc"][k], minlength=w.n)); check(neck in net and p not in net, "a general finds the neck behind a group of brigades"); t = []
+    for _ in range(20): a = time.perf_counter(); m.noose(E, his, power, np.bincount(u["loc"][k], minlength=w.n)); t.append(time.perf_counter() - a)
+    check(np.median(t) < .02, f"and needs {np.median(t) * 1000:.1f} ms for it"); g.sel = []; g.leave()
+def helptest(g, check, ids, ctx):                          # money and weapons for others, alliances that help, a way through
+    w = g.w; us, de, ua, ru, ch, hu, kz, cn, pl = (ids[q] for q in ("United States", "Germany", "Ukraine", "Russia", "Switzerland", "Hungary", "Kazakhstan", "China", "Poland"))
+    def tap(t):
+        g.frame(); r = g.at.get(t)
+        if r: x, y = r[0] + r[2] / 2, r[1] + r[3] / 2; g.motion(x, y); g.press(x, y, 1); g.release(x, y); g.step(.01); g.frame()
+        return r is not None
+    def days(m, n): [(m.asks.clear(), m.hour()) for _ in range(n * 24)]
+    g.stage = "pick"; w.reset(); g.sim = Sim(w, 5); g.fresh = True; g.begin(de); m = g.sim; g.trip = None; nato = m.nato(); G = {a for a, b in m.gives if b == ua}
+    check(ua in nato["helps"] and us in G and len(G & set(nato["who"])) > 20 and ru not in G and not m.aid[ua] and all(m.gives[k][3] >= 0 for k in m.gives), f"on the first day NATO helps Ukraine, with {len(G)} countries"); a = sum(v[3] for (x, b), v in m.gives.items() if b == ua); mo = sum(v[2] for (x, b), v in m.gives.items() if b == ua); check(9 < a < 10.01 and 0 < mo <= m.most_help(ua)[0] + .01, f"together weapons of {a:.1f} factories and {cash(mo)} a day, as much as before")
+    m.gives = {}; s0, u0 = m.stock[de].copy(), m.money[[de, ua]].copy(); r = float(m.rel[de, ua]); x = m.purse()[0]; m.asks.clear(); m.papers.clear(); g.about(ua); check(tap("Money, support, passage") and g.helping == ua and tap(cash(x)), "a click on a country leads to the page about help, and there you send money"); check(abs(m.money[de] - u0[0] + x) < .01 and abs(m.money[ua] - u0[1] - x) < .01 and m.rel[de, ua] > r + 3, f"{cash(x)} arrive, relations {r:.0f} to {m.rel[de, ua]:.0f}")
+    r = float(m.rel[de, ua]); m.send_money(ua, 0); check(m.rel[de, ua] - r < 3, "the second gift of a month does much less"); m.money[de] = 1.; check("money" in m.send_money(ua, 0), "without money nothing is sent"); m.money[de] = 90000; r = float(m.rel[de, ru])
+    tap("10%"); check(m.gives.get((de, ua), [0, 0])[:2] == [0, 3], "one click: a tenth of the new weapons every day"); m.set_help(de, ua, 3, 4); m.flows(); m.war_payments(); v = m.gives[(de, ua)]; check(abs(v[2] - .1 * m.tax[de]) < .01 and abs(v[3] - .2 * m.arms[de]) < .01 and abs(m.dues[de] + v[2]) < .01, "money and weapons go in the size you chose"); mix = m.stock[de].copy(); days(m, 1); made = m.made.sum(1); check(made[de] > 0 and m.gives[(de, ua)][3] > 0, "every day again"); days(m, 30); check(m.rel[de, ua] > 45 and m.rel[de, ru] < r, f"they like you more, their enemy less ({r:.0f} to {m.rel[de, ru]:.0f})")
+    b = Sim(w); b.me = de; b.unpack(json.loads(json.dumps(m.pack()))); check({k: v[:2] for k, v in b.gives.items()} == {k: v[:2] for k, v in m.gives.items()} and ua in b.nato()["helps"], "a save remembers who helps whom"); one = json.loads(json.dumps(m.pack())); one.pop("overseas"); one["units"].pop("con"); [q.pop("helps", None) for q in one["blocs"]]; k = "aid" in one; b = Sim(w); b.me = de; b.unpack(one); check(b.gives and not b.convoys and not b.lets.any() and ua in b.nato()["helps"], f"an old save opens, and there NATO helps as well ({len(b.gives)} countries)")
+    m.declare(de, ua); m.asks.clear(); m.flows(); check((de, ua) not in m.gives, "who goes to war with them no longer helps"); g.leave()
+    # ---- an alliance of your own, and computer countries that decide themselves
+    m = a_world(g, us); m.gives = {}; [q.pop("helps", None) for q in m.blocs]; m.declare(ru, kz); m.asks.clear(); m.rel[kz, :] = m.rel[:, kz] = 30; g.about(kz); g.helping = kz; g.answer = ""; check(tap("Ask NATO to help them") and kz in m.nato()["helps"] and len([1 for a, b in m.gives if b == kz]) > 10 and (us, kz) not in m.gives, "the alliance helps when its leader asks, and nobody decides for you"); m.set_help(us, kz, 1, 1); m.flows(); top = m.most_help(kz); own = m.gives[(us, kz)]; rest = [v for (a, b), v in m.gives.items() if b == kz and a != us]; check(sum(v[2] for v in rest) <= top[0] + .01 and sum(v[3] for v in rest) <= top[1] + .01 and own[2] > 0, "computer countries together never send too much")
+    g.after(); g.frame(); check(tap("NATO helps them") and kz not in m.nato()["helps"] and (us, kz) in m.gives and len([1 for a, b in m.gives if b == kz]) == 1, "and it stops when you say so"); m.gives = {}; [q.update(start=q["start"] - 24 * 60) for q in m.wars]; m.rel[us, ru] = m.rel[ru, us] = -50; m.human[us] = False; m.help_mind(); m.human[us] = True; check(kz in m.nato().get("helps", []), "a computer that leads an alliance begins to help by itself"); m.make_peace(m.wars[0], 0) if hasattr(m, "make_peace") else [m.war.__setitem__((slice(None),), False), m.wars.clear()]; m.friendly(); m.help_mind(); check(all(a == us for a, b in m.gives) and not m.nato()["helps"], "after the war the help ends")
+    # ---- a way through
+    m = a_world(g, cn); [m.guard.__setitem__((x, slice(None)), False) for x in (kz, pl)]; m.declare(cn, de); m.asks.clear(); m.rel[kz, cn] = m.rel[cn, kz] = 5; m.rel[kz, de] = m.rel[de, kz] = 0; y = m.why_not_pass(cn, kz); check(bool(y), f"a country that hardly knows you says no and why ({y})"); m.rel[kz, cn] = m.rel[cn, kz] = 40; r = float(m.rel[kz, de]); g.about(kz); g.helping = kz; g.answer = ""; check(tap("Ask for a way through") and m.lets[kz, cn] and m.may[cn, kz] and not m.may[kz, cn] and not m.war[kz, de], "a friendly country lets you through"); check(m.rel[kz, de] < r and (de, kz) in m.cause, "your enemy gets a reason for war"); j = np.flatnonzero((w.holder[m.ea] == cn) & (w.holder[m.eb] == kz) & (w.kind[m.ea] == 1) & (w.kind[m.eb] == 1))[0]; P = [m.add(cn, 0, int(m.ea[j])) for _ in range(3)]; t = int(m.eb[j]); check(ORDERS["send"][1](m, P, t) is None, "brigades go there"); days(m, 15); check((m.u["loc"][P] == t).all() and m.war[cn, de], "and arrive")
+    b = Sim(w); b.me = cn; b.unpack(json.loads(json.dumps(m.pack()))); check(b.lets[kz, cn] and b.lets.sum() == m.lets.sum(), "a save remembers it"); m.close_way(kz, cn); days(m, 40); check(not m.may[cn, kz] and all(w.holder[m.u["loc"][i]] != kz for i in P if m.u["alive"][i]), "when they change their mind your troops walk home"); pl = ids["Brazil"]; m.ask(cn, "passage", True, who=pl); g.after(); g.frame(); check(tap("Let them through") and m.lets[cn, pl], "you are asked too"); m.declare(pl, cn); check(not m.lets[cn, pl], "a war ends it"); g.leave()
+def overseastest(g, check, ids, ctx):                      # convoys: brigades and ships that cross the sea together
+    w = g.w; cn, de, us = ids["China"], ids["Germany"], ids["United States"]
+    def tap(t):
+        g.frame(); r = g.at.get(t)
+        if r: x, y = r[0] + r[2] / 2, r[1] + r[3] / 2; g.motion(x, y); g.press(x, y, 1); g.release(x, y); g.step(.01); g.frame()
+        return r is not None
+    def world(n=12, his=10):                               # China against Germany alone, and Germany has a real navy
+        m = a_world(g, cn); m.pact[de] = m.pact[:, de] = m.guard[:, de] = m.pact[cn] = m.pact[:, cn] = m.guard[:, cn] = False; m.blocs = []; m.declare(cn, de); m.asks.clear(); m.armies = []; m.u["army"][:] = 0; shore = lambda la, lo, c: int(np.argmax(m.vec @ unit(np.array([la]), np.array([lo]))[0] * (m.coast & (w.holder == c)))); sh = shore(31., 121.8, cn); P = [m.add(cn, j % 3, sh) for j in range(n)]; m.u["ready"][P] = 1; X = [m.add(de, 5 + (j % 3 == 2), shore(53.6, 8.1, de)) for j in range(his)]; m.u["ready"][X] = 1; m.stock[[cn, de]] += 9000; return m, P, X, shore
+    def days(m, n):
+        for _ in range(int(n * 24)):
+            m.asks.clear(); m.queue = [q for q in m.queue if q[0] != de]; m.hour(); m.t % 24 or [m.lead(a) for a in m.armies]
+        [setattr(q, "papers", []) for q in m.seats]
+    heard = lambda m, t: any(t in q[1] for q in m.news); m, P, X, shore = world(); a = m.new_army(P); u = m.u; land = shore(54.1, 12.1, de); g.after(); g.take_army(a); g.frame(); check(tap("Cross the sea") and g.aim == "sea", "an army with an enemy behind the sea can cross it"); g.point_at(land); g.frame(); v = m.convoys[0] if m.convoys else None; check(v is not None and v["army"] == a["id"] and v["land"] == land and a["foes"] == [de] and a["push"] and len(m.convoys) == 1, "a click on a coast forms one convoy"); B, S = m.crew(v); al = m.units(cn, 1); check(len(B) == 12 and abs(len(S) - len(al) / 2) <= 2, f"{len(B)} brigades and {len(S)} of {len(al)} ships gather")
+    check(tap("All ships") and len(m.crew(v)[1]) == len(al) and tap("No ships") and not len(m.crew(v)[1]) and tap("Half"), "you choose how many ships go along"); days(m, 8); check(v["state"] == 2 and heard(m, "sail to"), "they set sail"); days(m, 6); B, S = m.crew(v); at = set(u["loc"][B].tolist() + u["loc"][S].tolist()); check(len(at) <= 2 and w.kind[next(iter(at))] == 0 and len(S) > 5, f"on the way they stay together ({len(at)} place)"); g.after(); g.frame(); check("Turn back" in g.at and "Choose another coast" in g.at and g.order_text(a).startswith("Crosses the sea"), "the panel shows where they are")
+    one = json.loads(json.dumps(m.pack())); b = Sim(w); b.me = cn; b.unpack(one); check(b.convoys == json.loads(json.dumps(m.convoys)) and (b.u["con"][:b.n] > 0).sum() == len(B) + len(S), "a save remembers the convoy"); lat = w.lat[[p for p in v["way"]]]; check(lat.max() < 66 and any(m.links.get(p) for p in v["way"]), f"they sail through a canal and not through the ice (at most {lat.max():.0f}° north)")
+    days(m, 25); on = [i for i in P if u["alive"][i] and w.kind[u["loc"][i]] == 1]; check(len(on) >= 11 and heard(m, "has reached") and (w.holder[m.land_of(de)] == cn).any(), f"{len(on)} of 12 brigades land against a real navy"); check(len(m.units(cn, 1)) > len(al) - 4, "and the ships come through"); days(m, 6); check((u["con"][P] == 0).all() and (u["job"][P] == 1).any(), "on land the army goes on by itself")
+    # ---- without ships it goes wrong, as it should
+    m, P, X, shore = world(his=16); ORDERS["send"][1](m, P, shore(54.1, 12.1, de)); v = m.convoys[0]; check(len(m.convoys) == 1, "a right click with the brigades does the same"); ORDERS["convoy_guard"][1](m, v, 0); m.human[de] = False; days(m, 38); check(sum(bool(m.u["alive"][i]) for i in P) < 9, f"without ships only {sum(bool(m.u['alive'][i]) for i in P)} of 12 arrive")
+    # ---- other orders on the way
+    m, P, X, shore = world(his=0); [m.add(de, 5, shore(53.6, 8.1, de)) for _ in range(2)]; u = m.u; a = m.new_army(P); ORDERS["cross"][1](m, [a["id"]], [], shore(54.1, 12.1, de)); v = m.convoys[0]; ORDERS["convoy_now"][1](m, v); days(m, 4); check(v["state"] == 2, "sail now: nobody waits"); q = shore(53.9, 8.8, de); check(ORDERS["cross"][1](m, [a["id"]], [], q) is None and v["land"] == q and len(m.convoys) == 1 and (u["con"][P] == v["id"]).all(), "another coast can be chosen at sea"); S = m.crew(v)[1]; ORDERS["rest"][1](m, a); check(not m.convoys and not u["con"][:m.n].any(), "stop: the convoy turns back"); days(m, 20); check(all(w.kind[u["loc"][i]] == 1 and w.holder[u["loc"][i]] == cn for i in P), "and everybody comes home")
+    ORDERS["cross"][1](m, [a["id"]], [], q); check(len(m.convoys) == 1, "and can go again"); m.end_war(m.wars[0]) if hasattr(m, "end_war") else [m.wars.clear(), m.war.__setitem__((slice(None),), False), m.friendly()]; days(m, 1); check(not m.convoys and not u["con"][:m.n].any(), "peace ends a convoy")
+    # ---- computer countries do it too
+    jp = ids["Japan"]; m = a_world(g, ids["New Zealand"]); m.pact[:] = m.guard[:] = False; m.blocs = []; m.declare(cn, jp); m.asks.clear(); most = 0
+    for _ in range(40 * 24): m.asks.clear(); m.hour(); most = max(most, sum(len(m.crew(v)[1]) for v in m.convoys if v["c"] == cn and v["state"] < 4) if m.t % 12 == 0 else 0)
+    check(most > 0, f"computer countries cross the sea as well, with {most} ships"); t = []; m, P, X, shore = world()
+    for _ in range(3): a = time.perf_counter(); m.voyage(cn, np.array(P), shore(54.1, 12.1, de)); t.append(time.perf_counter() - a); m.leave_trip(np.array(P))
+    check(max(t) < .25, f"planning a convoy around the world takes {max(t) * 1000:.0f} ms"); g.sel = []; g.leave()
 def easytest(g, check, ids, ctx):                          # the tutorial, one click on a country, one order for many armies, and the licence
     w, hu, au, ua, ru, by = g.w, *(ids[q] for q in ("Hungary", "Austria", "Ukraine", "Russia", "Belarus")); K = pygame
     def hit(x, y, shift=False): g.motion(x, y); g.press(x, y, 1, shift); g.release(x, y); g.step(.01); g.frame()
