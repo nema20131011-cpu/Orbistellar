@@ -16,7 +16,7 @@ except ImportError as err:
     print("Install what it needs with:  py -3 -m pip install pygame-ce numpy moderngl")
     sys.exit(1)
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 TITLE = "Orbistellar"; RIGHTS = "© 2026 Nema. All rights reserved."
 LICENCE = """Orbistellar
 Copyright (c) 2026 Nema (GitHub: nema20131011-cpu). All rights reserved.
@@ -1943,9 +1943,9 @@ GREATS, SMALL, CASE = 8, .1, 90                            # how many there are;
 GREATMODS = dict(tax=.05, study=.10, build=-.10, like=3.)          # nothing for the army: wars keep their balance
 class Powers:
     """The eight strongest countries. They get a little help, but may not attack very small countries without a reason. A part of class Sim."""
-    def start_powers(self): self.force, self.great = np.zeros(self.C), np.zeros(self.C, int)          # how strong everybody is, about one point for a factory; great: the place in the list, 0 for everybody else
+    def start_powers(self): self.force, self.forces, self.great = np.zeros(self.C), np.zeros((self.C, 4)), np.zeros(self.C, int)          # how strong everybody is, about one point for a factory; forces: from factories, the army, ships and planes, nuclear knowledge; great: the place in the list, 0 for everybody else
     def measure(self):                                     # factories, army, fleet and planes, and what a country knows about nuclear weapons
-        u, n = self.u, self.n; k = np.flatnonzero(u["alive"][:n] & (u["kind"][:n] > 4)); self.force = (self.Fac + self.P / 20 + .5 * np.bincount(u["owner"][k], self.might(k), self.C) + .15 * np.minimum(self.atom, 100)) * self.exists; self.force[0] = 0
+        u, n = self.u, self.n; k = np.flatnonzero(u["alive"][:n] & (u["kind"][:n] > 4)); self.forces = np.stack((self.Fac, self.P / 20, .5 * np.bincount(u["owner"][k], self.might(k), self.C), .15 * np.minimum(self.atom, 100)), 1) * self.exists[:, None]; self.forces[0] = 0; self.force = self.forces.sum(1)
     def count_powers(self, first=False):                   # once a month. Who is in the list stays there until somebody else is clearly stronger
         f = self.force * (self.lord == 0); top = np.argsort(-f * np.where(self.great > 0, 1.1, 1.), kind="stable")[:GREATS]; top = top[f[top] > 0]; top = top[np.argsort(-f[top], kind="stable")]; old = self.great; self.great = np.zeros(self.C, int); self.great[top] = np.arange(1, len(top) + 1); came, went = (np.flatnonzero(k).tolist() for k in ((self.great > 0) & (old == 0), (old > 0) & (self.great == 0)))
         [self.remod(c) for c in came + went]
@@ -4949,9 +4949,9 @@ class Line:
 # what travels. Brigades: every value of class Sim's table u. World: tables of the map and of all countries, OFTEN whenever they change, DAILY at most once a second. OWN: figures that only matter to the player of that country
 BRIGADES = dict(owner="<i2", kind="i1", loc="<i4", nxt="<i4", prog="<i4", need="<f4", str="<i2", ready="<i2", dug="<i2", sup="<i2", job="i1", back="i1", alive="i1", num="<i4", fought="<i4", army="<i2", aim="<i4", cut="<i2", con="<i4")
 OFTEN = dict(holder="<i2", owner="<i2", scar="i1", bombs="<i2", great="i1", atomon="i1", ban="i1", fort="<f4", S="<f4", tech="i1", sats="<i2", flown="<i2", room="<i2", pact="i1", guard="i1", lets="i1", lord="<i2", duty="i1", since="<i4", seat="<i4", gov="i1", lone="i1", top="i1", wise="i1", steps="i1", helps="i1", paid="i1", via="i1", service="i1", spend="i1", vote="<i4", moved="<i4")
-DAILY = dict(force="<f4", navi="<f4", ruin="<f4", cutoff="<f4", atom="<f4", money="<f4", tax="<f4", support="<f4", people="<f8", gdp="<f4", party="<f4", unrest="<f4", trust="<f4", brain="<f8", solo="<f8", gave="<f8", gain="<f4", run="<f4", team="<f4", fear="<f4", temper="<f4", P="<f4", price="<f4", loyal="<f4", Fac="<f4", Pow="<f4", Dat="<f4", dues="<f4", dark="<f4", rel="i1")
+DAILY = dict(force="<f4", forces="<f4", navi="<f4", ruin="<f4", cutoff="<f4", atom="<f4", money="<f4", tax="<f4", support="<f4", people="<f8", gdp="<f4", party="<f4", unrest="<f4", trust="<f4", brain="<f8", solo="<f8", gave="<f8", gain="<f4", run="<f4", team="<f4", fear="<f4", temper="<f4", P="<f4", price="<f4", loyal="<f4", Fac="<f4", Pow="<f4", Dat="<f4", dues="<f4", dark="<f4", rel="i1")
 OWN = ("leave_", "voted", "wound", "stock", "pool", "share", "goal", "mix", "lost", "other", "aid", "bill", "made", "lack", "interest", "advert", "serving", "load", "need", "bought", "sold", "got", "power", "eff", "wages", "services", "trade", "arms", "strike", "grief", "level", "Out", "owned", "old", "bond", "mood", "rel", "money", "tax", "support", "party")
-WIDE = dict(stock=5, mix=5, made=5, lack=5, need=3, bought=3, sold=3, got=3, Out=3, party=6)
+WIDE = dict(stock=5, mix=5, made=5, lack=5, need=3, bought=3, sold=3, got=3, Out=3, party=6, forces=4)
 DAILY.update({"mods." + k: "<f4" for k in LASTING}); TYPES = {**{"u." + k: v for k, v in BRIGADES.items()}, **OFTEN, **DAILY, "own": "<f4"}
 def table(m, key):                                         # one table of a world, as it is there
     return m.u[key[2:]] if key[:2] == "u." else m.mods[key[5:]] if key[:5] == "mods." else getattr(m.w if key in ("holder", "owner", "scar") else m, key)
@@ -5298,7 +5298,8 @@ class Finder:
     def close(self): [s.close() for s, _ in self.socks]
 
 # ---------------------------------------------------------------- the game
-TABS = ("Economy", "Build", "Weapons", "Army", "World", "Focus", "Government", "AI race", "Sea and sky", "Research", "Space"); FULLTABS = ("Focus", "Research")          # FULLTABS: these two hide the globe
+TABS = ("Economy", "Build", "Weapons", "Army", "World", "Great powers", "Focus", "Government", "AI race", "Sea and sky", "Research", "Space"); FULLTABS = ("Focus", "Research")          # FULLTABS: these two hide the globe
+FKEYS = ("Economy", "Build", "Weapons", "Army", "World", "Focus", "Government", "AI race", "", "Sea and sky"); LETTERS = {pygame.K_r: "Research", pygame.K_F12: "Space", pygame.K_g: "Great powers"}          # F1 to F10 (F9 is taken), and the others
 RANKS = ("first", "second", "third", "fourth", "fifth", "sixth")
 def effects(d): return [(LASTING[a][v < 0].format(f"{abs(v):.0f}" if a == "like" else f"{abs(v):.0%}"), (v < 0) if a in WORSE else v > 0) for a, v in d.items()]          # lasting bonuses in words
 def thing(kind): t = BUILD[kind][0]; return f"an {t}" if t[:2] == "AI" else f"a {t.lower()}"
@@ -6816,6 +6817,7 @@ class Game(Lessons, Outside):
         elif t == "Government": self.rule_sheet(s)
         elif t == "AI race": self.ai_sheet(s)
         elif t == "Sea and sky": self.sky_sheet(s)
+        elif t == "Great powers": self.powers_sheet(s)
         elif t == "Space": self.space_sheet(s)
         else:
             self.world_sheet(s); c = int(w.holder[self.pick]) if self.pick else 0
@@ -7162,9 +7164,8 @@ class Game(Lessons, Outside):
     def recruit(self, i): self.do("train", i, then=lambda why: self.say(why or (f"{UNIT[i]} ordered, ready in {self.sim.train_days(self.country, i)} days" if i > 4 else f"{KINDS[i]} brigade in training for {self.sim.train_days(self.country, i)} days")))
     def world_sheet(self, s):
         m, w, me, k = self.sim, self.w, self.country, self.ui.k; c = int(w.holder[self.pick]) if self.pick else 0; names = lambda a, n=9: ", ".join(sorted(m.name(i) for i in a)[:n]) + (f" and {len(a) - n} more" if len(a) > n else "")
-        if (not c or c == me) and self.helping == -1 and not m.fallen: self.powers_sheet(s); return
         if not c or c == me:
-            s.title("World"); s.para("Click a country on the globe to deal with it."); m.fallen or s.option("Great powers", "", False, lambda: (setattr(self, "helping", -1), setattr(self, "answer", "")), f"you are {nth(m.place(me))}", h=28); s.head("Wars")
+            s.title("World"); s.para("Click a country on the globe to deal with it."); s.head("Wars")
             for q in m.wars[:5]: s.row("Since " + day_text(START + timedelta(hours=q["start"])), names(q["a"], 4) + " against " + names(q["d"], 4), cut=150)
             if len(m.wars) > 5: s.para(f"and {len(m.wars) - 5} more")
             if not m.wars: s.para("Nobody is at war.")
@@ -7239,10 +7240,28 @@ class Game(Lessons, Outside):
                 return
             if till > m.t: s.gap(4); s.row("A reason for war", f"until {day_text(START + timedelta(hours=int(till)))}", BRASS)
             s.gap(8); s.main("Declare war", lambda: setattr(self, "askwar", c), False)
-    def powers_sheet(self, s):                             # the list, what it brings, and what is forbidden
-        m, me = self.sim, self.country; L = np.argsort(-m.force, kind="stable"); L = L[m.force[L] > 0].tolist(); G = sorted(np.flatnonzero(m.great).tolist(), key=lambda c: m.great[c]); s.title("Great powers"); s.para("The eight strongest countries, counted again every month. Factories, army, ships, planes and nuclear knowledge count."); s.gap(4)
-        line = lambda c, n: s.option(f"{nth(n)}  {'You' if c == me else m.name(c)}", "", c == me, None if c == me else lambda: self.about(c), f"{m.force[c]:.0f}", h=28); [line(c, m.great[c]) for c in G]; rest = [c for c in L if c not in G]; near = 3 - len(m.cases); near and s.head("Behind them"); [line(c, len(G) + 1 + i) for i, c in enumerate(rest[:near])]; me in rest[near:] and line(me, len(G) + 1 + rest.index(me))
-        m.cases and s.head("Your diplomats look for a reason for war"); [s.row(m.name(b), f"in {many(left, 'day')}", BRASS) for b, left in m.cases]; s.head("What it means"); [s.para(t, INK, 17) for t in (f"{GREATMODS['tax']:.0%} more taxes, support +{GREATMODS['like']:.0f}", f"Research and building are {GREATMODS['study']:.0%} faster", "Diplomats in four countries, and they achieve more")]; s.para("But no attack on a country with less than a tenth of their strength, unless they have a reason for war."); s.gap(6); s.buttons([("Back", lambda: setattr(self, "helping", 0), False)])
+    def powers_sheet(self, s):                             # the list, what the strength of everybody is made of, and what a seat brings
+        m, k, me = self.sim, self.ui.k, self.country; L = np.argsort(-m.force, kind="stable"); L = L[m.force[L] > 0].tolist(); G = sorted(np.flatnonzero(m.great).tolist(), key=lambda c: m.great[c]); rest = [c for c in L if c not in G]; near = rest[:0 if m.cases else 2 if self.cam.h / k < 960 else 3]; best = max(1., float(m.force.max())); KIND = (("Factories", BRASS), ("Army", RED), ("Ships, planes", BLUE), ("Nuclear", GREEN))
+        s.title("Great powers"); s.para("The eight strongest countries, counted every month."); s.gap(5); x = s.l
+        for a, col in KIND: s.ops.append(lambda x=x, y=s.y, col=col: self.ui.box(x, y + 6 * k, 10 * k, 10 * k, col)); s.put(a, x + 15 * k, s.y, 15, DIM); x += self.ui.width(a, 15) + 30 * k
+        s.y += 26 * k
+        def line(c, n):
+            x, y, w, h = s.x + 8 * k, s.y, s.W - 16 * k, 38 * k; over = x <= self.mouse[0] < x + w and y <= self.mouse[1] < y + h; a, b = s.l + 74 * k, s.r
+            def draw():
+                (c == me or over) and self.ui.box(x, y, w, h, (50, 58, 68) if c == me else OVER); c == me and self.ui.box(x, y, 3 * k, h, BRASS); self.ui.text(str(n), s.l + 16 * k, y + 8 * k, 17, INK if n <= GREATS else DIM, side=1); self.ui.flag(self.w.countries[c]["tag"], s.l + 26 * k, y + 6 * k, 38 * k, 26 * k); self.ui.text("You" if c == me else m.name(c), a, y + 3 * k, 18, INK, c == me); self.ui.text(f"{m.force[c]:.0f}", b, y + 3 * k, 17, INK, side=1); q = b - 38 * k
+                if c == me or over:                        # the figures behind the bar
+                    for v, (_, col) in reversed(list(zip(m.forces[c].tolist(), KIND))): self.ui.text(f"{v:.0f}", q, y + 5 * k, 15, col, side=1); q -= self.ui.width(f"{v:.0f}", 15) + 9 * k
+                q = a
+                for v, (_, col) in zip(m.forces[c].tolist(), KIND): self.ui.box(q, y + 27 * k, (b - a) * v / best, 5 * k, col); q += (b - a) * v / best
+                self.at["You" if c == me else m.name(c)] = (x, y, w, h); self.hot.append(((x, y, w, h), None if c == me else lambda: self.about(c)))
+            s.ops.append(draw); s.y += h
+        [line(c, int(m.great[c])) for c in G]
+        if near or me in rest: s.head("Behind them")
+        [line(c, len(G) + 1 + i) for i, c in enumerate(near)]; me in rest and me not in near and line(me, len(G) + 1 + rest.index(me))
+        s.gap(5)
+        if me in rest: s.para("A puppet cannot take a seat." if m.lord[me] else f"You need {math.ceil(max(1., 1.1 * min((m.force[c] for c in G), default=0) - m.force[me]))} more to take a seat.", BRASS)
+        [s.row("Reason for war", f"{m.name(b)}, in {many(left, 'day')}") for b, left in m.cases]
+        s.head("What a seat brings"); s.para(f"{GREATMODS['tax']:.0%} more taxes, support +{GREATMODS['like']:.0f}, research and building {GREATMODS['study']:.0%} faster, diplomats in four countries.", INK); s.para("But a reason for war is needed against a country with less than a tenth of the strength.")
     helping = 0                                            # the country whose page about help is open
     def help_words(self, c):
         m, me = self.sim, self.country; v = m.gives.get((me, c), (0, 0)); a = [cash(GIVE[v[0]] * max(0, m.tax[me])) + " a day"] * bool(v[0]) + [f"{GIVE[v[1]]:.0%} of your weapons"] * bool(v[1]) + ["you may pass"] * bool(m.lets[c, me]) + ["they may pass"] * bool(m.lets[me, c]); return ("now: " + ", ".join(a)) if a else "also every day, and a way through their land"
@@ -7341,9 +7360,8 @@ def main():
                 elif game.stage == "play" and (e.unicode in ("+", "-") and e.unicode or e.key in (K.K_KP_PLUS, K.K_KP_MINUS)): game.speed(game.clock.speed + (1 if e.unicode == "+" or e.key == K.K_KP_PLUS else -1))
                 elif game.stage == "play" and not game.menu and not game.sim.talk and e.mod & K.KMOD_CTRL and K.K_1 <= e.key <= K.K_9: e.key - K.K_1 < len(game.sim.armies) and game.take_army(game.sim.armies[e.key - K.K_1])
                 elif e.key in (K.K_1, K.K_2, K.K_3, K.K_4, K.K_5, K.K_6): game.mode(e.key - K.K_1)
-                elif game.stage == "play" and not game.menu and K.K_F1 <= e.key <= K.K_F8: game.open(TABS[e.key - K.K_F1])
-                elif game.stage == "play" and not game.menu and e.key == K.K_F10: game.open(TABS[8])
-                elif game.stage == "play" and not game.menu and e.key in (K.K_r, K.K_F12): game.open("Research" if e.key == K.K_r else "Space")
+                elif game.stage == "play" and not game.menu and K.K_F1 <= e.key <= K.K_F10 and FKEYS[e.key - K.K_F1]: game.open(FKEYS[e.key - K.K_F1])
+                elif game.stage == "play" and not game.menu and e.key in LETTERS: game.open(LETTERS[e.key])
                 elif game.stage == "play" and not game.menu and not game.sim.talk and not game.sim.fallen and e.mod & K.KMOD_CTRL and e.key == K.K_a: game.take_all()
                 elif game.stage == "play" and not game.menu and not game.sim.talk and e.key == K.K_h: game.go_home()
                 elif game.stage == "play" and not game.menu and e.key == K.K_m: game.go_world((game.here + 2) % 3 - 1)
@@ -8236,7 +8254,18 @@ def greattest(g, check, ids, ctx):                         # great powers: the l
     # diplomats
     m = a_world(g, de); m.money[de] = 1e6; T = [ids[q] for q in ("Brazil", "Kenya", "Peru", "Chile", "Ghana")]; r = [do("mission", c) for c in T]; check(r[:4] == [None] * 4 and "four" in r[4], "a great power has diplomats in four countries"); m = a_world(g, hu); m.money[hu] = 1e6; r = [do("mission", c) for c in T]; check(r[:3] == [None] * 3 and "three" in r[3], "the others in three")
     # the panel
-    g.tab = "World"; g.pick = 0; g.helping = 0; check(tap("Great powers") and g.helping == -1, "the first page of the panel opens the list"); g.frame(); check(all(any(m.name(c) in str(k) for k in g.at) for c in np.flatnonzero(m.great)), "all eight stand there"); check(tap("Back") and g.helping == 0, "and back"); g.about(us); g.frame(); check("Declare war" in g.at, "Hungary may still attack the United States")
+    g.close_tab(); check(tap("Great powers") and g.tab == "Great powers", "a tab of its own shows the list"); g.frame(); check(all(m.name(c) in g.at for c in np.flatnonzero(m.great)) and "You" in g.at, "all eight stand there, and you"); check(np.allclose(m.forces.sum(1), m.force) and (m.forces >= 0).all() and m.forces[ru, 1] > m.forces[de, 1] and m.forces[de, 0] > m.forces[ru, 0], "the bars show what the strength is made of"); check(tap("China") and g.tab == "World" and int(w.holder[g.pick]) == ids["China"], "a click on a country opens its page")
+    bad = []; low = 0
+    for W, H in ((1920, 1080), (1600, 900), (1366, 768), (1280, 720)):
+        g.resize(W, H)
+        for who, cases in ((hu, 0), (hu, 3), (ru, 0), (ru, 3), (int(np.argsort(-m.force)[8]), 0)):
+            g.country = m.me = who; m.cases[:] = [[c, 50] for c in (ge, lu, ids["Cyprus"])[:cases]]; g.tab = "Great powers"; g.frame(); foot = max(r[1] + r[3] for r, f in g.hot if f is None and r[3] > 200 and r[0] < W * .7) / H; low = max(low, foot); foot > .985 and bad.append((W, H, m.name(who), cases, round(foot, 3)))
+        g.tab = None; g.frame(); X = [r for r, f in g.hot if f and 80 * g.ui.k < r[1] < 90 * g.ui.k]; max(r[0] + r[2] for r in X) > W - 20 * g.ui.k and bad.append((W, H, "tabs too wide"))
+    g.resize(1920, 1080); g.country = m.me = hu; m.cases[:] = []; check(not bad, f"the panel fits on every screen, at most {low:.0%} of the height {bad}")
+    T = []; g.tab = "Great powers"
+    for _ in range(40): t = time.perf_counter(); g.ui.start(); g.hot = []; g.sheets(); g.ui.data(); T.append(time.perf_counter() - t)
+    check(np.median(T) < .006, f"and takes {np.median(T) * 1000:.1f} ms a picture"); check([FKEYS[i] for i in (0, 5, 7, 9)] == ["Economy", "Focus", "AI race", "Sea and sky"] and set(filter(None, FKEYS)) | set(LETTERS.values()) == set(TABS), "the F keys open what they always did, and every tab has a key"); g.close_tab()
+    g.about(us); g.frame(); check("Declare war" in g.at, "Hungary may still attack the United States")
     # old saves
     one = json.loads(json.dumps(m.pack())); one.pop("great"); one.pop("cases"); [q.pop("cases", None) for q in one.get("seats", [])]; b = Sim(w); b.me = hu; b.unpack(one); check((b.great > 0).sum() == GREATS and b.cases == [] and set(np.flatnonzero(b.great)) == set(np.flatnonzero(m.great)), "a save from before 1.5.0 gets its list when it is opened")
     # the computer
