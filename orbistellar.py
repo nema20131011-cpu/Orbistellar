@@ -16,8 +16,34 @@ except ImportError as err:
     print("Install what it needs with:  py -3 -m pip install pygame-ce numpy moderngl")
     sys.exit(1)
 
-VERSION = "1.1.2"
+VERSION = "1.2.0"
 TITLE = "Orbistellar"; RIGHTS = "© 2026 Nema. All rights reserved."
+LICENCE = """Orbistellar
+Copyright (c) 2026 Nema (GitHub: nema20131011-cpu). All rights reserved.
+
+You may
+- download this game and play it for free, alone and with friends,
+- give other people an unchanged copy of the whole game for free, with this file in it,
+- change files in your own copy, for yourself,
+- make and publish videos, streams and pictures of the game.
+
+Without written permission from Nema you may not
+- sell the game or anything made from its files,
+- publish the game, or a changed version of it, on other websites, in stores or on other platforms,
+- use its code, pictures, maps or texts in another game or in a remake, for example on Roblox,
+- remove this notice, or say that you made the game.
+
+Nema can take legal steps against copies that break these rules, for example ask a website to remove them.
+
+Some parts were made by others (map data, satellite pictures, flags, fonts and statistics). They are listed in
+CREDITS.md. They keep their own licences, and the rules above do not limit what those licences allow.
+
+The code can be seen on GitHub. Apart from what the terms of GitHub allow there, seeing it gives no right to use it.
+
+The game comes as it is, without any warranty.
+
+To ask for permission: https://github.com/nema20131011-cpu/Orbistellar/issues
+"""
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "data")
 SETTINGS = os.path.join(HERE, "orbistellar_settings.json"); SAVES = os.path.join(HERE, "saves")
 
@@ -3087,13 +3113,23 @@ class Sim(Arms, Space, Worlds):
         if a["kind"] == 1 and (a["auto"] or not old): b["part"] = None; self.together(a["foes"])
         elif a["kind"] == 1: self.divide([a, b], np.array([p for p, v in old.items() if v], int), old)
         a["kind"] and (self.lead(a), self.lead(b)); return b
-    def set_order(self, a, kind, foes=(), part=None):
-        u = self.u; ids = self.in_army(a["id"]); foes = [int(c) for c in foes]
-        if kind != 1 or foes != a["foes"]: a.update(goal=[], mark=[], push=False)
-        a.update(kind=kind, foes=foes, part=part, auto=False, was=False); u["job"][ids] = int(kind > 0); self.stamp += 1; self.placed.pop(a["id"], None)
-        for i in ids.tolist(): self.todo.pop(i, None); kind or u["back"][i] or self.halt(i)
+    def set_order(self, a, kind, foes=(), part=None): self.set_orders([a], kind, foes, part)
+    def set_orders(self, G, kind, foes=(), part=None):     # the same order for some armies. They share the front, or the part of it that was drawn
+        u = self.u; foes = [int(c) for c in foes]
+        for a in G:
+            ids = self.in_army(a["id"])
+            if kind != 1 or foes != a["foes"]: a.update(goal=[], mark=[], push=False)
+            a.update(kind=kind, foes=foes, part=part if len(G) < 2 else None, auto=False, was=False); u["job"][ids] = int(kind > 0); self.stamp += 1; self.placed.pop(a["id"], None)
+            for i in ids.tolist(): self.todo.pop(i, None); kind or u["back"][i] or self.halt(i)
         if kind == 1 and not part: self.together(foes)
-        self.lead(a)
+        elif kind == 1 and len(G) > 1: self.divide(G, np.array([p for p, v in part.items() if v], int), [p for p, v in part.items() if not v]); [a.update(part=dict(part)) for a in G if not a["part"]]          # a short line and many armies: the last ones help everywhere on it
+        [self.lead(a) for a in G]
+    def crowd(self, js, ids):                              # the armies that an order is for. Chosen brigades without their whole army become an army of their own first
+        G = [a for a in self.armies if a["id"] in js]; ids = [i for i in ids if self.u["kind"][i] < 5 and self.u["army"][i] not in js]
+        if ids: need(len(self.armies) < 60); G.append(self.new_army(ids))
+        need(G); return G
+    def rim(self, c):                                      # the neighbours that c would have to guard its border against
+        H = self.w.holder; q = H[self.eb][(H[self.ea] == c) & (H[self.eb] != c) & (H[self.eb] > 0)]; return [int(b) for b in np.unique(q) if not (self.co | self.pact | self.may)[c, b]]
     def in_war(self, a): return bool(self.war[self.me][a["foes"]].any() if a["foes"] else self.busy[self.me])          # is there war where this army stands
     def lead(self, a):                                     # once a day an army looks at its order
         c, u = self.me, self.u; ids = self.in_army(a["id"]); war = self.in_war(a)
@@ -3258,6 +3294,7 @@ def marks_(m, v): need(type(v) is list and len(v) <= 80 and all(type(q) is list 
 def mine_(m, v): need(type(v) is list and len(v) <= 20000 and all(type(i) is int and 0 <= i < m.n for i in v)); return [i for i in dict.fromkeys(v) if m.u["alive"][i] and m.u["owner"][i] == m.me]          # some may be gone by the time the order arrives
 def army_(m, v): need(type(v) is int); a = m.army(v); need(a is not None); return a
 def army_or_none(m, v): return army_(m, v) if v else None
+def armies_(m, v): need(type(v) is list and len(v) <= 99 and all(type(j) is int for j in v)); return [j for j in dict.fromkeys(v) if m.army(j)]          # some may be gone by the time the order arrives
 def plain_(v): return v.item() if isinstance(v, np.generic) else [plain_(q) for q in v] if isinstance(v, (list, tuple, np.ndarray)) else v
 # The admin menu opens for the host who switched it on, and for the key file that fits this lock (made with tools/admin_key.py). The host of a game asks a new question for every guest, and only the key can answer it: the key itself never leaves its PC.
 LOCK = int("e37f0fce96d82398e235d6f71e747327c4b0f9344811c0f2dbdc8bca19e42f4f91ff73fe3187d731ef8d58d722c55283226c0302487c402120ced24bebef0473512de3e00541378d3f9e99a7fa9308f4173a190bf04f1eab2415499eb14ccc07fe7afc42e92e89689cce21ba58605ccc893bcdd9ba530315a73c09a3d6e7e9937e7d28dba8a4b72b8c5680288f480edd83b486b86ddc6173c6b772d5cf70dc8cfb997344d75408e2463d2682dcaa554d007f116d70409a2ccaa6ae0933d7309f8755f5f08719959a72a3f7e988840151aa3ff15ef118970f77ed94ef377e82f35d3357c0857221db46282aef41c72fa1bf551a509476f3874209d8bd95c887f7", 16); KEYFILE = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Orbistellar", "admin.key"); ADMIN_ORDERS = set()
@@ -3375,6 +3412,29 @@ def aim(m, a, provs, marks): need(provs and marks and a["kind"] == 1); a.update(
 def guard(m, a): m.set_order(a, 2)
 @order(army_)
 def rest(m, a): m.set_order(a, 0)
+# the same orders for many at once: whole armies by their numbers, and single brigades
+@order(armies_, mine_, lands_, part_)
+def front_all(m, js, ids, foes, part): m.set_orders(m.crowd(js, ids), 1, foes, part)
+@order(armies_, mine_, places_, marks_)
+def aim_all(m, js, ids, provs, marks):
+    need(provs and marks); G = m.crowd(js, ids); c = int(np.bincount(m.w.holder[provs]).argmax()); new = [a for a in G if a["kind"] != 1 or a["foes"] and not m.in_war(a) and c not in a["foes"]]
+    if new and c and c != m.me: m.set_orders(new, 1, [c])
+    G = [a for a in G if a["kind"] == 1]
+    if not G: return f"First give them a front line next to {m.name(c)}"
+    for a in G: a.update(goal=list(provs), mark=list(marks))
+    m.stamp += 1; [m.lead(a) for a in G]
+@order(armies_, mine_)
+def guard_all(m, js, ids): m.set_orders(m.crowd(js, ids), 2)
+@order(armies_, mine_)
+def rest_all(m, js, ids): m.set_orders(m.crowd(js, ids), 0)
+@order(armies_, mine_, whole(0, 3))
+def nerve_all(m, js, ids, i): [a.update(nerve=i) for a in m.crowd(js, ids)]
+@order(armies_, mine_, yes_no)
+def push_all(m, js, ids, v):                               # who has no front line yet gets one: against all enemies
+    G = m.crowd(js, ids); new = [a for a in G if a["kind"] != 1]
+    if v and new and m.busy[m.me]: m.set_orders(new, 1)
+    for a in G:
+        if a["kind"] == 1: a["push"] = v; m.lead(a)
 @power(a_land, whole(-10 ** 9, 10 ** 9 + 1))
 def admin_give_money(m, c, v): m.money[c] += v
 @power(a_land, yes_no)
@@ -4363,7 +4423,7 @@ class Sheet:
     def small(self, s, x, y, w, act, on=False, h=28):       # a small button anywhere
         k = self.k
         def draw():
-            m = self.g.mouse; over = x <= m[0] < x + w and y <= m[1] < y + h * k; self.ui.box(x, y, w, h * k, BRASS if on else (62, 71, 82) if over else LINE); self.ui.text(s, x + w / 2, y + (h / 2 - 11) * k, 17, (22, 19, 12) if on else INK, on, side=.5); self.g.hot.append(((x, y, w, h * k), act))
+            m = self.g.mouse; over = x <= m[0] < x + w and y <= m[1] < y + h * k; self.ui.box(x, y, w, h * k, BRASS if on else (62, 71, 82) if over else LINE); self.ui.text(s, x + w / 2, y + (h / 2 - 11) * k, 17, (22, 19, 12) if on else INK, on, side=.5); self.g.at[s] = (x, y, w, h * k); self.g.hot.append(((x, y, w, h * k), act))
         self.ops.append(draw)
     def buttons(self, items):                              # some buttons next to each other
         k = self.k; w = (self.r - self.l - 8 * k * (len(items) - 1)) / len(items)
@@ -4377,7 +4437,7 @@ class Sheet:
             m = self.g.mouse; over = x <= m[0] < x + w and y <= m[1] < y + h * k
             if on or over: self.ui.box(x, y, w, h * k, (50, 58, 68) if on else OVER)
             if on: self.ui.box(x, y, 3 * k, h * k, BRASS)
-            self.ui.text(a, self.l, y + 3 * k, 18, DIM if dim else INK, on); [self.ui.text(t, self.l, y + (23 + 17 * i) * k, 15, DIM) for i, t in enumerate(B)]; right and self.ui.text(right, self.r, y + 3 * k, 17, DIM if dim else INK, side=1); self.g.hot.append(((x, y, w, h * k), act))
+            self.ui.text(a, self.l, y + 3 * k, 18, DIM if dim else INK, on); [self.ui.text(t, self.l, y + (23 + 17 * i) * k, 15, DIM) for i, t in enumerate(B)]; right and self.ui.text(right, self.r, y + 3 * k, 17, DIM if dim else INK, side=1); self.g.at[a] = (x, y, w, h * k); self.g.hot.append(((x, y, w, h * k), act))
         self.ops.append(draw); self.y += h * k
     def entry(self, what, empty=""):                       # a field to write in
         k, g, y = self.k, self.g, self.y; on = g.field == what
@@ -5041,7 +5101,52 @@ def part_model(j, world):
     else: module(m, j, 0., 0., world)
     return m
 def way_model(world): m = Mesh(); tunnel(m, (0, 0, .01), (1, 0, .01), .07, tuple(v * .88 for v in GROUNDS[world]), n=8); return m
-class Game(Outside):
+# title, words, where the frame points (a button that is on the screen), and how the game sees that you did it (None: just read)
+LESSONS = (
+    ("Welcome", "You lead Hungary now, on 1 January 2026. This tutorial shows you the most important things, one after the other. Nothing here is saved, so try whatever you like.", None, None),
+    ("The globe", "Hold the left mouse button on the land and pull the globe. Turn the mouse wheel to come closer or to go away. The key H always brings you home.", None, lambda g, l: abs(wrap(g.cam.lon - l["cam"][1])) + abs(g.cam.lat - l["cam"][0]) > 2 and abs(math.log(g.cam.height / l["cam"][2])) > .1),
+    ("The clock", "Time stands still now. Press Space to start it, and Space again to stop it. The keys + and − change the speed. You can give every order while the clock stands still.", lambda g: "Clock", lambda g, l: g.clock.hours >= l["t"] + 24),
+    ("Money", "Open Economy at the top left. Taxes bring money. The army, public services and goods from abroad cost money. When the line “Every day” is red, you spend more than you get.", lambda g: "Economy" * (g.tab != "Economy"), lambda g, l: g.tab == "Economy"),
+    ("Build a factory", "Open Build, choose Factory, then click one of your states on the globe. Factories make goods and weapons, and more of them pay more taxes. It takes some months.", lambda g: "Build" if g.tab != "Build" else "Factory" * (g.plan is None), lambda g, l: any(q[0] == g.country for q in g.sim.projects)),
+    ("Choose a focus", "A focus is a big plan of your government. It takes some weeks and changes your country for good. Open Focus, click a picture, and start it.", lambda g: "Start this focus" if g.tab == "Focus" else "Focus", lambda g, l: g.country in g.sim.now),
+    ("Research", "Your laboratories make discoveries: better factories, a stronger army, and the way to the stars. Open Research, click a discovery and start the work.", lambda g: "Start this work" if g.tab == "Research" else "Research", lambda g, l: bool(g.sim.study_.get(g.country))),
+    ("Talk to a country", "Click another country on the globe, for example Austria. Its panel opens at once. Choose Improve relations. Good friends help you in a war, share discoveries and trade with you.", lambda g: "Improve relations", lambda g, l: bool(g.sim.missions)),
+    ("Train a brigade", "Open Army and click Infantry. A brigade needs people, weapons and some weeks. What your factories make for the army is in the panel Weapons.", lambda g: "Infantry" if g.tab == "Army" else "Army", lambda g, l: any(q[0] == g.country and q[1] < 5 for q in g.sim.queue)),
+    ("One order for everybody", "Click All at the bottom left, or press Ctrl and A. Now every order goes to all your brigades. A click on a card chooses one army, and Shift and a click adds another one.", lambda g: "All", lambda g, l: len(g.sel) > 1 and len(g.sel) == len(g.sim.units(g.country))),
+    ("A front line", "Choose All borders on the right. Your brigades spread out by themselves along the borders with countries that are not your allies. You can also choose Front line and click one country, or drag along a border.", lambda g: "All borders" if "All borders" in g.at else "All", lambda g, l: any(a["kind"] == 1 for a in g.sim.armies)),
+    ("War", "You declare war in the panel of a country. Then choose All, click the enemy under Front line, and Start the attack. A goal tells your armies where to go first. When you win, you choose the land that you keep. Look at the friends of a country before you attack it: they may help it, and the world trusts you less.", None, None),
+    ("There is more", "Sea and sky has ships, planes and air defence. In Government you see what your people want. AI race is about data centers. Space has rockets, satellites and stations. The key M takes you to the Moon and to Mars, where your people can live one day.", None, None),
+    ("You know enough to start", "Everything else explains itself when you click it. Choose any of the 198 countries. A small one is harder, a large one has more to do.", None, None))
+class Lessons:
+    """The tutorial: a real game in which a small panel says what to do next, and sees when it is done. A part of Game."""
+    lesson = None; legal = False                           # legal: is the page with the licence open
+    def start_lesson(self):
+        if self.stage == "play": self.leave()
+        if self.stage != "pick": return                    # it could not be saved
+        self.hosting and self.host_off(); hu = next(i for i, c in enumerate(self.w.countries) if c["name"] == "Hungary"); free = hu not in self.saves; self.menu = False; self.search = ""; self.chosen = 0; self.begin(hu)
+        m = self.sim; m.money[hu] += 20000; m.stock[hu] += np.array(NEED).max(0) * 3; self.clock.paused = True; self.lesson = dict(free=free, sure=False); self.turn_page(0)
+    def turn_page(self, i): c = self.cam; self.lesson.update(i=max(0, min(len(LESSONS) - 1, i)), ok=False, t=self.clock.hours, cam=(c.lat, c.lon, c.height), sure=False)
+    def teach(self):                                       # has the player done it?
+        l = self.lesson; f = LESSONS[l["i"]][3]; self.sim.papers.clear()
+        if f and not l["ok"] and not self.trip and f(self, l): l["ok"] = True
+        elif self.trip and not l["ok"]: l["cam"] = (self.cam.lat, self.cam.lon, self.cam.height)          # the view flew by itself
+    def stop_lesson(self): self.leave(); self.lesson = None
+    def play_on(self): self.lesson = None; self.say("From now on this game is saved like any other")
+    def lesson_sheet(self):
+        l = self.lesson; k, c = self.ui.k, self.cam; i = l["i"]; n = len(LESSONS); title, text, where, f = LESSONS[i]; last = i == n - 1
+        def write(y0):
+            s = Sheet(self, (66 * k + c.w) / 2 - 240 * k, y0, 480); s.title(title); s.ops.append(lambda y=s.y0: self.ui.text(f"{i + 1} of {n}", s.r - 26 * k, y + 17 * k, 16, DIM, side=1)); s.para(text, INK, 17); s.gap(8)
+            if l["sure"]: s.para("Stop the tutorial?", BRASS, 17); s.gap(4); s.buttons([("Back to the start page", self.stop_lesson, True), ("Go on", lambda: l.update(sure=False), False)])
+            elif last: s.buttons([("Back to the start page", self.stop_lesson, True)] + [("Play on as Hungary", self.play_on, False)] * l["free"])
+            else: done = l["ok"] or not f; s.put("Done!" if l["ok"] else "", s.l + (s.r - s.l) / 2, s.y + 5 * k, 18, GREEN, True, .5); s.buttons([("Back", lambda: self.turn_page(i - 1), False) if i else None, None, ("Next" if done else "Skip this", lambda: self.turn_page(i + 1), done)])
+            return s
+        s = write(0); s = write(c.h - 140 * k - (s.y + 14 * k)); s.end(None if last else lambda: l.update(sure=True)); self.walls.pop(); r = self.at.get(where(self)) if where and not l["ok"] and not l["sure"] else None
+        if r: x, y, w, h = r; b = 3 * k; a = .65 + .35 * math.sin(self.time * 5); [self.ui.box(*q, BRASS, a) for q in ((x - b, y - b, w + 2 * b, b), (x - b, y + h, w + 2 * b, b), (x - b, y, b, h), (x + w, y, b, h))]
+    def licence_sheet(self):
+        k, c = self.ui.k, self.cam; self.ui.box(0, 0, c.w, c.h, (4, 6, 9), .55); shut = lambda: setattr(self, "legal", False); self.hot.append(((0, 0, c.w, c.h), shut)); s = Sheet(self, (c.w - 800 * k) / 2, 50 * k, 800); s.title("Licence")
+        for t in LICENCE.strip().split("\n")[1:]: s.para(t, INK if t.endswith(("may", "not", "reserved.")) else DIM, 16) if t else s.gap(9)
+        s.end(shut); self.walls.pop()
+class Game(Lessons, Outside):
     def __init__(self, ctx, size, target, settings=None):
         self.ctx, self.target = ctx, target; self.set = dict(names=True, night=True, full=False, papers=True, hills=True); self.set.update(settings or {}); self.w = World("earth"); self.p = Painter(ctx, self.w); self.letters = Lettering(ctx, self.w); self.seaname = self.letters.waters()
         self.p.set_names([self.seaname, self.letters.countries()], self.letters.atlas); self.cam = Camera(*size); self.raise_land(); self.ui = UI(ctx, max(.8, size[1] / 1080)); self.goal = self.cam.height; self.anchor = None; self.drag = None; self.spin = np.zeros(2); self.mouse = (size[0] // 2, size[1] // 2); self.over_ui = False
@@ -5089,11 +5194,13 @@ class Game(Outside):
             if m.lord[c]: s.para(f"This country is a puppet of {m.name(int(m.lord[c]))}."); s.gap(4); s.buttons([("Set free", lambda: do("admin_release", c), False)])
             if c != me and m.lord[c] != me: s.main("Make it my puppet", lambda: do("admin_puppet", c))
         s.end(self.toggle_admin)
-    _sel, lead = [], 0
+    _sel, lead, band = [], 0, []
     @property
     def sel(self): return self._sel                        # the chosen brigades; lead is the army when they are exactly one whole army
     @sel.setter
-    def sel(self, ids): self._sel = list(ids); m = self.sim; j = {int(m.u["army"][i]) for i in self._sel}; j = j.pop() if len(j) == 1 else 0; self.lead = j if j and len(m.in_army(j)) == len(set(self._sel)) else 0; self.aim = self.aim if self.lead else None
+    def sel(self, ids):                                    # band: every army that is chosen as a whole, also when there are several
+        self._sel = list(dict.fromkeys(ids)); m = self.sim; n = np.bincount(m.u["army"][self._sel]).tolist() if self._sel else []; J = [j for j in range(1, len(n)) if n[j]]; self.band = [j for j in J if n[j] == len(m.in_army(j))]
+        self.lead = J[0] if self.band and len(J) == 1 and not n[0] else 0; self.aim = self.aim if self.lead or self._sel and not m.arm_of(self._sel[0]) else None
     # ---- playing together
     hosting, lobby, finder, friends, noted = False, False, None, False, ""            # hosting: friends may join; lobby: the page on the start screen; friends: the list of players in the game
     @property
@@ -5148,7 +5255,7 @@ class Game(Outside):
         if m.unread: self.say(f"Line {m.unread[0]} of data/focuses.txt could not be read, so that focus is missing")
         tidy(); self.hosting and not self.net and self.open_doors()
     def save(self, wait=True):
-        if self.stage != "play" or self.away: return True
+        if self.stage != "play" or self.away or self.lesson: return True
         if self.writing: self.writing.join(); self.writing = None
         data = (self.w, self.country, Clock(self.clock.hours, self.clock.speed), (self.homecam.lat, self.homecam.lon, self.cam.height if self.here < 0 and not self.flight else self.homegoal), self.sim.pack()); folder = self.folder
         if not wait:                                       # the monthly save is written on the side, so the game does not stop
@@ -5160,7 +5267,7 @@ class Game(Outside):
         except Exception as err: self.say(f"The game could not be saved: {getattr(err, 'strerror', None) or err}"); return False
     def leave(self):
         if self.away: self.go_back(); return
-        if self.save(): self.net and self.net.close(); self.net, self.friends = None, False; self.chosen, self.stage, self.pick, self.menu, self.scroll, self.card_facts = self.country, "pick", 0, False, 0, None; self.close_tab(); self.mode(self.look_ if self.look_ < 3 else 0); self.sel = []; self.saves = read_saves(self.w, self.folder); self.w.reset(); self.sim = Sim(self.w, seed=int(time.time()) & 0xffff); self.fresh = True
+        if self.save(): self.lesson = None; self.net and self.net.close(); self.net, self.friends = None, False; self.chosen, self.stage, self.pick, self.menu, self.scroll, self.card_facts = self.country, "pick", 0, False, 0, None; self.close_tab(); self.mode(self.look_ if self.look_ < 3 else 0); self.sel = []; self.saves = read_saves(self.w, self.folder); self.w.reset(); self.sim = Sim(self.w, seed=int(time.time()) & 0xffff); self.fresh = True
     def end(self):
         if self.save(): self.net and self.net.close(); self.net = None; self.quit = True
         else: self.menu = False
@@ -5218,6 +5325,7 @@ class Game(Outside):
         elif self.chosen and not self.search and not self.lobby: self.pick_country(self.chosen)
     def escape(self):
         if self.field: self.field = None
+        elif self.legal: self.legal = False
         elif self.menu: self.menu = False
         elif self.gazing: self.gazing = 0
         elif self.lobby: self.go_back() if self.net else self.close_lobby()
@@ -5262,7 +5370,7 @@ class Game(Outside):
         self.trip = None; self.goal = max(self.cam.least, min(self.cam.most, self.goal * .84 ** steps)); self.anchor = (self.cam.hit(x, y), x, y); self.spin[:] = 0
     def step(self, dt, keys=()):
         c = self.cam; self.time += dt
-        self.finder and self.finder.step()
+        self.finder and self.finder.step(); self.lesson and self.stage == "play" and self.teach()
         if self.net:
             self.net.step(dt)
             if self.away and self.net.stage == "gone": self.go_back(self.net.why)
@@ -5314,7 +5422,7 @@ class Game(Outside):
         if self.lead:                                      # new brigades of a chosen army are chosen too
             j = self.lead; aim = self.aim; a = m.army(j); self.sel = m.in_army(j).tolist() if a else []
             if a: self.lead, self.aim = j, aim
-        elif self.sel: self.sel = [i for i in self.sel if m.u["alive"][i]]
+        elif self.sel: band = [j for j in self.band if m.army(j)]; self.sel = [i for i in self.sel if m.u["alive"][i] and m.u["army"][i] not in band] + [i for j in band for i in m.in_army(j).tolist()]
         if m.fallen and self.net and not self.told: self.told = True; self.sel = []; self.close_tab(); self.open("World")
         if m.fallen and not self.clock.paused and not self.told: self.told = True; self.clock.paused = True; self.menu = True; self.sel = []; self.close_tab()
         new = [q for q in m.asks if q not in self.asked]
@@ -5391,7 +5499,13 @@ class Game(Outside):
             self.lastclick = (self.time, tuple(hit)); self.scrap = False; shift = shift and bool(self.sel) and self.sim.arm_of(self.sel[0]) == self.sim.arm_of(hit[0])
             self.sel = ([i for i in self.sel if i not in hit] if all(i in self.sel for i in hit) else self.sel + [i for i in hit if i not in self.sel]) if shift else list(hit); self.pick = 0; return
         if self.sel or self.lead: self.sel = []; return
-        self.choose(p)
+        self.choose(p); self.meet()
+    byclick = False                                        # the panel World is open because a country was clicked
+    def meet(self):                                        # a click on another country opens its panel at once. Watching from space has a panel of its own
+        c = int(self.w.holder[self.pick]) if self.pick else 0
+        if self.sim.fallen or self.tab in ("Space", *FULLTABS): return
+        if c and c != self.country: self.tab == "World" or (self.open("World"), setattr(self, "byclick", True))
+        elif self.tab == "World" and self.byclick: self.close_tab()
     def alike(self, ids): k = [self.sim.arm_of(i) for i in ids]; return [i for i, a in zip(ids, k) if a == min(k)]
     def send(self, p):                                     # right click: go there. A brigade under orders is no longer led by the computer
         m = self.sim; w = self.w
@@ -5402,10 +5516,16 @@ class Game(Outside):
         self.do("send", self.sel, p, then=lambda why: why and self.say(why))
     # ---- armies
     def take_army(self, a, add=False):                     # a click on its card; once more flies there
-        ids = self.sim.in_army(a["id"]); self.to_earth()
-        if add: self.sel = self.sel + [i for i in ids.tolist() if i not in self.sel]; return
+        ids = self.sim.in_army(a["id"]); self.to_earth(); self.scrap = False
+        if add: old = [i for i in self.sel if not self.sim.arm_of(i)]; self.pick = 0; self.sel = [i for i in old if self.sim.u["army"][i] != a["id"]] + ids.tolist() * (a["id"] not in self.band); return
         if self.lead == a["id"] and len(ids): X = self.sim.vec[self.sim.u["loc"][ids]]; v = X.mean(0); v /= np.linalg.norm(v); self.trip = [0., (self.cam.lat, self.cam.lon, self.cam.height), (*latlon(v), max(.09, min(1.2, 2.6 * math.acos(max(-1, min(1, float((X @ v).min())))))))]; self.anchor = None; self.spin[:] = 0
         self.sel = ids.tolist(); self.lead = a["id"]; self.pick = 0; self.scrap = False
+    def merge(self): m = self.sim; self.form(next((m.army(j) for j in self.band if m.army(j)["join"]), m.army(self.band[0]) if self.band else None))          # all the chosen ones become one army
+    def take_all(self): ids = self.sim.units(self.country).tolist(); self.to_earth(); self.pick = 0; self.scrap = False; self.sel = [] if len(self.sel) == len(ids) and set(self.sel) == set(ids) else ids          # everybody at once
+    def group(self): return list(self.band), [i for i in self.sel if self.sim.u["army"][i] not in self.band]          # whom an order is for: whole armies, and brigades without theirs
+    def order_all(self, name, *a, then=None): self.do(name, *self.group(), *a, then=lambda why: (why and self.say(why), then and then(), self.after()))
+    def front_to(self, foes, part=None):                   # a front line for the chosen army, or for all the chosen ones
+        self.aim = None; a = self.sim.army(self.lead); self.do("front", a["id"], foes, part) if a else self.order_all("front_all", foes, part)
     def form(self, a=None):                                # the chosen brigades become an army, or join one
         ids = list(self.sel); self.sel = []; self.do("form", ids, a["id"] if a else 0, then=lambda j: j and self.sim.army(j) and self.take_army(self.sim.army(j)))
     def dense(self, V):                                    # points along a drawn line, none further than about 10 km from the next
@@ -5416,7 +5536,7 @@ class Game(Outside):
         m, w = self.sim, self.w; a = m.army(self.lead)
         if self.aim == "line":
             got = m.trace(V)
-            if got: self.aim = None; self.do("front", a["id"], got[0], [list(got[1]), [int(v) for v in got[1].values()]])
+            if got: self.front_to(got[0], [list(got[1]), [int(v) for v in got[1].values()]])
             else: self.say("Draw the line along a border of your country")
         else:
             p = {w.at(v): 1 for v in V}; h = {q: int(w.holder[q]) for q in p if w.kind[q] == 1}; self.goal_at(a, [q for q, c in h.items() if c and not m.co[self.country, c]], V[::max(1, len(V) // 24)])
@@ -5424,15 +5544,18 @@ class Game(Outside):
         m, w, me = self.sim, self.w, self.country; a = m.army(self.lead); c = int(w.holder[p])
         if self.aim == "goal": self.goal_at(a, [p] if c and not m.co[me, c] else [], m.vec[[p]]); return
         if not c or c == me or not (m.war[me, c] or m.edges(me, (c,))[0].any()): self.say("Click a country that borders yours"); return
-        self.aim = None; self.do("front", a["id"], [c], None)
+        self.front_to([c])
     def goal_at(self, a, provs, V):
         m, me = self.sim, self.country
         if not provs: self.say("Choose land that your army should take"); return
-        who = np.bincount([int(self.w.holder[p]) for p in provs]); c = int(who.argmax())
+        who = np.bincount([int(self.w.holder[p]) for p in provs]); c = int(who.argmax()); V = [[round(float(v), 3) for v in latlon(q)] for q in V][:80]
+        if not a:
+            if not m.war[me, c] and not m.edges(me, (c,))[0].any(): self.say(f"First give them a front line next to {m.name(c)}"); return
+            self.aim = None; self.order_all("aim_all", [int(p) for p in provs], V); return
         if a["kind"] != 1 or a["foes"] and not m.in_war(a) and c not in a["foes"]:
             if not m.war[me, c] and not m.edges(me, (c,))[0].any(): self.say(f"First give this army a front line next to {m.name(c)}"); return
             self.do("front", a["id"], [c], None)
-        self.aim = None; self.do("aim", a["id"], [int(p) for p in provs], [[round(float(v), 3) for v in latlon(q)] for q in V][:80])
+        self.aim = None; self.do("aim", a["id"], [int(p) for p in provs], V)
     def order_text(self, a, short=False):
         m = self.sim; war = m.in_war(a); to = m.where(a["goal"][len(a["goal"]) // 2]) if a["goal"] else ""
         if a["kind"] == 2: return "Guards the towns"
@@ -5446,7 +5569,7 @@ class Game(Outside):
         self.gazing = 0
         if self.tab == t: self.close_tab(); return
         if t == "Build" and self.here >= 0: self.go_world(-1, lambda: self.open(t)); return          # it needs the map of the Earth
-        self.close_tab(); self.tab = t; self.askwar = 0; self.resort = False; self.answer = ""; self.adverts, self.ad, self.aipick = False, (-1, 0), None
+        self.close_tab(); self.byclick = False; self.tab = t; self.askwar = 0; self.resort = False; self.answer = ""; self.adverts, self.ad, self.aipick = False, (-1, 0), None
         if t == "Focus": q = self.sim.now.get(self.country); self.chose = q[0] if q else self.chose; self.sel = []; self.choose(0); self.aim = None; self.laid = None; self.slide_to = None
         if t == "Research": self.treeroam, self.roam = self.roam, (0., 0.); self.sel = []; self.choose(0); self.aim = None; self.laid = None; run = self.sim.study_.get(self.country); self.probe = self.probe or (TECHS[run[0][0]]["id"] if run else next((f["id"] for j, f in enumerate(TECHS) if self.sim.open_study(self.country, j)), ""))
         if t == "Space": self.homepick = 0
@@ -5468,13 +5591,14 @@ class Game(Outside):
         return out
     def choose(self, p): self.pick = 0 if p == self.pick or not p or self.w.kind[p] != 1 else p; self.facts = None; self.askwar = 0; self.answer = ""
     # ---- what stands on the screen
+    plate = lid = None                                     # where the panel with the three small globes lies in this picture, and where it lay in the last one: it is painted under the letters, so nothing of the map may be written there
     def cities(self):
         if not self.set["names"]: return
         c, ui = self.cam, self.ui; h = c.height
-        if h <= .56: ui.again("cities", (c.matrix.tobytes(), c.w, c.h, c.hills is None), self.towns)
+        if h <= .56: ui.again("cities", (c.matrix.tobytes(), c.w, c.h, c.hills is None, self.lid), self.towns)
     def towns(self):
         c, ui = self.cam, self.ui; h = c.height; least = 10 ** np.interp(math.log10(h), [-1.5, -1.15, -.75, -.4, -.07], [3.6, 4.7, 5.75, 6.45, 6.62]); x, y, face = c.screen(self.cv, self.cup); k = ui.k; ok = face & (x > -20) & (x < c.w + 20) & (y > 0) & (y < c.h) & (self.crank >= least); fade = 1 - ease(.4, .56, h)
-        taken = []; n = 0
+        taken = [(self.lid[0], self.lid[1], self.lid[0] + self.lid[2], self.lid[1] + self.lid[3])] if self.lid else []; n = 0
         for i in self.corder[ok[self.corder]][:260]:
             name = self.w.cities[i][0]; cap = self.cap[i]; px = 17 if cap else 15; w = ui.width(name, px, bool(cap)); X, Y = float(x[i]), float(y[i]); r = (X - 6 * k, Y - 10 * k, X + 12 * k + w, Y + 10 * k)
             if any(r[0] < q[2] and r[2] > q[0] and r[1] < q[3] and r[3] > q[1] for q in taken): continue
@@ -5549,21 +5673,25 @@ class Game(Outside):
         if f["hold"]: plan.append((f"This land is held by {f['hold']}", tx, y + 2 * k, 17, BRASS, False)); y += rowh + 2 * k
         y += 6 * k; rows(f["a"]); marks = []
         for title, rs in ((f["state"], f["b"]), (f["prov"] and f["prov"] != f["state"] and f["prov"] + " province" or "This province", f["c"])): y += 11 * k; marks.append(y); y += 12 * k; plan.append((title, tx, y, 20, INK, True)); y += 30 * k; rows(rs)
+        c = int(w.holder[p]); c = 0 if c == self.country or m.fallen else c; by = y + 12 * k; y += 60 * k * bool(c)
         h = y - y0 + 14 * k; ui.box(x, y0, W, h, PANEL); ui.box(tx, y0 + 20 * k, 18 * k, 24 * k, f["color"]); self.hot.append(((x, y0, W, h), lambda: None)); bx = x + W - 34 * k
+        c and self.wide(f"Deal with {m.name(c)}" if len(m.name(c)) < 20 else "Deal with them", tx, by, W - pad * 2, lambda: self.meet())
         for m in marks: ui.box(tx, m, W - pad * 2, max(1, k), LINE)
         for t, a, b, s, c, bold in plan: ui.text(t, a, b, s, c, bold)
         over = bx <= self.mouse[0] < bx + 28 * k and y0 + 6 * k <= self.mouse[1] < y0 + 34 * k; ui.text("×", bx + 14 * k, y0 + 1 * k, 26, INK if over else DIM, side=.5); self.hot.append(((bx, y0 + 6 * k, 28 * k, 28 * k), lambda: self.choose(0)))
+    at = {}
     def button(self, s, x, y, w, h, act, on=False):
-        ui, k = self.ui, self.ui.k; over = x <= self.mouse[0] < x + w and y <= self.mouse[1] < y + h
+        self.at[s] = (x, y, w, h); ui, k = self.ui, self.ui.k; over = x <= self.mouse[0] < x + w and y <= self.mouse[1] < y + h
         if over: ui.box(x, y, w, h, (38, 45, 54), .95)
         ui.text(s, x + w / 2, y + h / 2 - 11.5 * k, 18, BRASS if on else INK if over else (196, 197, 194), on, side=.5)
         if on: ui.box(x + 12 * k, y + h - 3 * k, w - 24 * k, 2 * k, BRASS)
         self.hot.append(((x, y, w, h), act))
     def wide(self, s, x, y, w, act, main=False):            # a button as wide as its panel; the main one is filled
-        ui, k = self.ui, self.ui.k; h = 44 * k; over = x <= self.mouse[0] < x + w and y <= self.mouse[1] < y + h; ui.box(x, y, w, h, ((232, 199, 130) if over else BRASS) if main else (50, 58, 68) if over else LINE); ui.text(s, x + w / 2, y + 10 * k, 19, (22, 19, 12) if main else INK, True, side=.5); self.hot.append(((x, y, w, h), act))
+        ui, k = self.ui, self.ui.k; h = 44 * k; self.at[s] = (x, y, w, h); over = x <= self.mouse[0] < x + w and y <= self.mouse[1] < y + h; ui.box(x, y, w, h, ((232, 199, 130) if over else BRASS) if main else (50, 58, 68) if over else LINE); ui.text(s, x + w / 2, y + 10 * k, 19, (22, 19, 12) if main else INK, True, side=.5); self.hot.append(((x, y, w, h), act))
     def start_panel(self):                                 # left: title, search, every country
         w, ui, k, c = self.w, self.ui, self.ui.k, self.cam; x, y, W, H = 20 * k, 20 * k, 380 * k, c.h - 40 * k; pad = 20 * k; ui.text(f"{TITLE} {VERSION}   {RIGHTS}", x + W + 16 * k, c.h - 42 * k, 15, DIM, halo=.8); ui.box(x, y, W, H, PANEL); self.hot.append(((x, y, W, H), None)); ui.text(TITLE, x + pad, y + 10 * k, 46, INK, "title"); n = self.net if self.away else None; a, b = (f"{n.people[0][1] if n.people else 'Your friend'}'s game, {day_text(self.clock.now)}", "Choose a country that no player leads.") if n else ("You host: friends can come in", "as soon as you have chosen a country.") if self.hosting else ("Choose the country you will lead,", "in this list or on the globe."); ui.text(a, x + pad, y + 74 * k, 18, BRASS if n or self.hosting else DIM); ui.text(b, x + pad, y + 96 * k, 18, DIM)
         hosts = self.hosting and not n; hosts and self.wide(f"Your admin menu: {'on' if self.hostpower else 'off'}", x + pad, y + H - 118 * k, W - pad * 2, lambda: setattr(self, "hostpower", not self.hostpower)); n and ui.text(f"Admin menu of the host: {'on' if n.power else 'off'}", x + pad, y + H - 84 * k, 17, BRASS if n.power else DIM); self.wide("Leave this game" if n else "Do not host" if self.hosting else "Play together", x + pad, y + H - 60 * k, W - pad * 2, self.go_back if n else self.host_off if self.hosting else self.open_lobby); H -= (116 if hosts else 84 if n else 58) * k
+        if not n and not self.hosting: self.wide("Tutorial", x + pad, y + H - 54 * k, W - pad * 2, self.start_lesson, not self.saves); H -= 52 * k
         sy = y + 132 * k; ui.box(x + pad, sy, W - pad * 2, 40 * k, (34, 40, 48)); ui.text(self.search or f"Search {len(self.order)} countries", x + pad + 12 * k, sy + 8 * k, 18, INK if self.search else DIM); tw = ui.width(self.search, 18) if self.search else 0
         if self.search: ui.box(x + pad + 13 * k + tw, sy + 9 * k, max(1, 2 * k), 22 * k, BRASS)
         names = {q["name"]: i for i, q in enumerate(w.countries)}
@@ -5633,7 +5761,7 @@ class Game(Outside):
         self.watch_clock(x, y, h)
     def watch_clock(self, x, y, h):
         ui, k, c, t = self.ui, self.ui.k, self.cam, self.clock; mx, my = self.mouse
-        W = 334 * k; x = c.w - 20 * k - W; ui.box(x, y, W, h, PANEL, .95); self.hot.append(((x, y, W, h), None)); over = x <= mx < x + h and y <= my < y + h; ui.box(x, y, h, h, (50, 58, 68) if over else LINE); mid = x + h / 2; self.hot.append(((x, y, h, h), self.pause))
+        W = 334 * k; x = c.w - 20 * k - W; self.at["Clock"] = (x, y, h, h); ui.box(x, y, W, h, PANEL, .95); self.hot.append(((x, y, W, h), None)); over = x <= mx < x + h and y <= my < y + h; ui.box(x, y, h, h, (50, 58, 68) if over else LINE); mid = x + h / 2; self.hot.append(((x, y, h, h), self.pause))
         if t.paused: ui.tri((mid - 8 * k, y + h / 2 - 12 * k), (mid + 12 * k, y + h / 2), (mid - 8 * k, y + h / 2 + 12 * k), BRASS)
         else: ui.box(mid - 9 * k, y + h / 2 - 11 * k, 6 * k, 22 * k, INK); ui.box(mid + 3 * k, y + h / 2 - 11 * k, 6 * k, 22 * k, INK)
         d = t.now; tx = x + h + 16 * k; X = tx
@@ -5643,8 +5771,8 @@ class Game(Outside):
             r = (X + i * 24 * k, y + 28 * k, 24 * k, 28 * k); over = r[0] <= mx < r[0] + r[2] and r[1] <= my < r[1] + r[3]; ui.box(r[0] + 2 * k, y + 38 * k, 20 * k, 8 * k, (BRASS if not t.paused else (150, 128, 84)) if i <= t.speed else (92, 101, 112) if over else (52, 60, 70)); self.hot.append((r, lambda i=i: self.speed(i)))
         if t.paused: ui.text("Paused", x + W - 14 * k, y + 31 * k, 17, BRASS, side=1)
     def frame(self):
-        ui, c = self.ui, self.cam; k = ui.k; self.hot = []; ui.start(); w = self.w; pl = (int(w.holder[self.pick]) if self.pick else 0) if self.stage == "play" else self.chosen
-        self.p.sky = self.storm_sky(); self.stacks = []; self.round = []; self.plate = None; look = bool(self.gazing) and self.look_out(); out = self.here >= 0
+        ui, c = self.ui, self.cam; k = ui.k; self.hot = []; self.at = {}; ui.start(); w = self.w; pl = (int(w.holder[self.pick]) if self.pick else 0) if self.stage == "play" else self.chosen
+        self.p.sky = self.storm_sky(); self.stacks = []; self.round = []; self.lid = self.plate; self.plate = None; look = bool(self.gazing) and self.look_out(); out = self.here >= 0
         if out: self.far_draw(); self.flight or self.stage == "play" and self.tab in FULLTABS or self.far_labels()
         elif not look: self.p.draw(self.target, c, self.sun, self.hover if w.kind[self.hover] == 1 or c.height < .6 else 0, self.pick, pl, self.set["names"], self.set["night"]); self.cities(); self.look_ == 5 and self.halls_there()
         if self.stage == "play" and not look and not out and not self.flight: self.tab in FULLTABS or self.heavens(); self.troops()
@@ -5667,12 +5795,16 @@ class Game(Outside):
         if self.stage == "play" and self.net: self.net_marks()
         if UPDATE_STATE["latest"]: ui.text(f"Version {UPDATE_STATE['latest']} is out. Close the game and start it again to update.", c.w / 2, 18 * k, 18, BRASS, side=.5, halo=.9)
         look or self.stage == "play" and self.tab in FULLTABS or (self.far_tip() if out else self.flight or self.tip())
-        if self.menu:
+        if self.lesson and self.stage == "play": self.lesson_sheet()
+        if self.legal: self.licence_sheet()
+        elif self.menu:
             ui.box(0, 0, c.w, c.h, (4, 6, 9), .55); self.hot.append(((0, 0, c.w, c.h), lambda: setattr(self, "menu", False))); play = self.stage == "play"
             items = [("Watch the world" if play and self.sim.fallen else "Keep playing" if play else "Back", lambda: setattr(self, "menu", False)), (f"Names on the map: {'on' if self.set['names'] else 'off'}", lambda: self.flip("names")), (f"Day and night: {'on' if self.set['night'] else 'off'}", lambda: self.flip("night")), (f"Raised mountains: {'on' if self.set['hills'] else 'off'}", lambda: self.flip("hills")), (f"Windows for big news: {'on' if self.set['papers'] else 'off'}", lambda: self.flip("papers")), ("Leave full screen" if self.set["full"] else "Full screen", lambda: setattr(self, "want_full", not self.set["full"]))]
-            if play and not self.net: items += [("Let friends join", lambda: (setattr(self, "menu", False), self.sel and setattr(self, "sel", []), self.texts.__setitem__("name", self.set.get("name", "")), setattr(self, "friends", True), self.set.get("name") or setattr(self, "field", "name")))]
+            if not self.net and not self.hosting and not self.lesson: items += [("Save and start the tutorial" if play and not self.sim.fallen else "Tutorial", self.start_lesson)]
+            items += [("Licence", lambda: setattr(self, "legal", True))]
+            if play and not self.net and not self.lesson: items += [("Let friends join", lambda: (setattr(self, "menu", False), self.sel and setattr(self, "sel", []), self.texts.__setitem__("name", self.set.get("name", "")), setattr(self, "friends", True), self.set.get("name") or setattr(self, "field", "name")))]
             if play and not self.away: items += [(f"Nuclear weapons: {'on' if self.sim.nukes else 'off'}", lambda: (setattr(self.sim, "nukes", not self.sim.nukes), self.net and (self.net.hurry(), self.net.chat(f"Nuclear weapons are switched {'on' if self.sim.nukes else 'off'}"))))]
-            items += [("Leave this game", self.leave)] if self.away and play else [("Save and close it for everybody" if self.net else "Save and choose another country", self.leave)] * play; items += [("Save and quit" if play and not self.away else "Quit", self.end)]
+            items += [("Leave this game", self.leave)] if self.away and play else [("Save and close it for everybody" if self.net else "Stop the tutorial" if self.lesson else "Save and choose another country", self.leave)] * play; items += [("Save and quit" if play and not self.away and not self.lesson else "Quit", self.end)]
             W, h = 320 * k, 46 * k; x, y = (c.w - W) / 2, (c.h - h * len(items) - 70 * k) / 2; ui.box(x, y, W, h * len(items) + (136 if play and self.sim.fallen else 120) * k, PANEL, .97); ui.text(RIGHTS, c.w / 2, y + (h * len(items) + (106 if play and self.sim.fallen else 90) * k) - 2 * k, 15, DIM, side=.5); ui.text(TITLE, c.w / 2, y + 10 * k, 38, INK, "title", side=.5); y += 74 * k
             if play and self.sim.fallen: ui.text(f"{self.w.countries[self.country]['name']} has fallen", c.w / 2, y - 14 * k, 19, RED, True, side=.5); y += 20 * k
             for t, f in items: self.button(t, x + 10 * k, y, W - 20 * k, h, f); y += h
@@ -5728,6 +5860,7 @@ class Game(Outside):
         if self.plan is not None: return f"Click {'a province' if self.plan == 5 else 'one of your states'} to build {thing(self.plan)} there" if self.plan != 2 else "Click one of your states that has oil"          # air defence is for a whole state too
         if self.target_ < 0: return "Click land that the enemy holds. Right-click to cancel"
         if self.sel and self.sim.arm_of(self.sel[0]): return "Right-click the sea or a port to send them there" if self.sim.arm_of(self.sel[0]) == 1 else "Right-click a province of yours or of an ally to move them there"
+        if len(self.band) > 1: return "Every order now goes to all of them. Shift and a click on a card adds an army or takes it out"
         if self.sel: return "Right-click a province to send them there" if not self.lead else "Give this army a front line, or right-click a province to send everybody there" if not self.sim.army(self.lead)["kind"] else ""
         return "Press Space to start the clock, + and - to change its speed" if self.clock.hours == 0 and self.clock.paused else ""
     def front_line(self, foes):                            # the whole border with these countries (nobody named: all enemies) and its provinces, kept until land changes hands there
@@ -5771,12 +5904,12 @@ class Game(Outside):
     def plans(self):                                       # front lines and arrows of your armies, and what you are drawing right now
         m, c = self.sim, self.cam
         if c.height > 1.6 or m.fallen: return
-        for a in sorted(m.armies, key=lambda a: a["id"] == self.lead):
-            if a["kind"] != 1 or a["id"] == self.lead and self.aim == "line": continue
-            on = a["id"] == self.lead; col = army_col(a); line = self.army_line(a); self.draw_line(line, col, 7 if on else 5, 1. if on or not self.lead else .85, a["id"])
+        for a in sorted(m.armies, key=lambda a: a["id"] in self.band):
+            if a["kind"] != 1 or a["id"] in self.band and self.aim == "line": continue
+            on = a["id"] in self.band; col = army_col(a); line = self.army_line(a); self.draw_line(line, col, 7 if on else 5, 1. if on or not self.band else .85, a["id"])
             if a["mark"] and not (on and self.aim == "goal"): self.draw_goal(line, unit(*np.array(a["mark"]).T), col, a["push"] and m.in_war(a))
-        a = m.army(self.lead)
-        if not self.aim or not a: return
+        a = m.army(self.lead) or m.army(self.band[0] if self.band else 0) or dict(id=len(m.armies) + 1, kind=0)
+        if not self.aim or not self.sel and not self.lead: return
         d = self.drag["draw"] if self.drag and self.drag["draw"] and len(self.drag["draw"]) > 1 else None; col = army_col(a); h = self.hover; to = int(self.w.holder[h]) if h and self.w.kind[h] == 1 else 0; key = (self.aim, len(d) if d else 0, 0 if d else to, self.w.version)
         if self.aim == "line":
             if key != self.ghost[0]:
@@ -5821,7 +5954,7 @@ class Game(Outside):
             pos = np.stack([np.bincount(inv, P[:, j], M) for j in range(3)], 1); pos /= np.linalg.norm(pos, axis=1)[:, None]; all_, inv = np.unique(want * 64 + self.joining(A, want), return_inverse=True); M = len(all_); cnt = np.bincount(inv, minlength=M); pos, rest = self.glide(all_, inv, A, pos[np.searchsorted(keys, all_ // 64)], want); X, Y, face = c.screen(pos); ok = np.flatnonzero(face & (X > -40) & (X < c.w + 40) & (Y > 60 * k) & (Y < c.h + 30))[:500]
             if len(ok):
                 own1 = np.zeros(M, int); own1[inv] = own; kinds = np.zeros((M, 10)); np.add.at(kinds, (inv, u["kind"][A]), 1); st, rd = np.bincount(inv, u["str"][A], M) / cnt, np.bincount(inv, u["ready"][A], M) / cnt; chosen = np.zeros(m.n, bool); chosen[self.sel] = True; picked = np.bincount(inv, chosen[A], M) > 0; order = ok[np.argsort((own1[ok] == me) * 2 + picked[ok], kind="stable")]; N = len(order); H = 31 * k; num = cnt[order]; W = np.where(num == 1, 58, np.where(num < 10, 68, np.where(num < 100, 76, 84))) * k
-                group = all_[order] // 64 // 512 % 3; port = np.zeros(M, bool); port[inv] = w.kind[loc] == 1; x, y = X[order] - W / 2, Y[order] + np.where(group == 0, -(H + 9 * k), np.where(group == 1, np.where(port[order], H + 9 * k, -H / 2), 5 * k)); calm = rest(X, Y)[order]; x, y = np.where(calm, np.round(x), x), np.where(calm, np.round(y), y); R, U, C = np.zeros((N, 10, 4)), np.zeros((N, 10, 4)), np.zeros((N, 10, 4)); dot = 3.5 / ui.S; U[:] = dot; FW, FH = ui.flags.size; sgn = [ui.symbol(j) for j in range(10)]; oo = own1[order]; rel = np.where((oo == me)[:, None], np.array(GREEN), np.where(m.war[me][oo][:, None], np.array(RED), np.where(m.co[me][oo][:, None], np.array(BLUE), np.array((128, 134, 142))))) / 255; am = np.bincount(inv, arm, M) / cnt; same = (own1 == me) & (am > 0) & (np.bincount(inv, arm * arm, M) / cnt - am * am < 1e-6)
+                group = all_[order] // 64 // 512 % 3; port = np.zeros(M, bool); port[inv] = w.kind[loc] == 1; x, y = X[order] - W / 2, Y[order] + np.where(group == 0, -(H + 9 * k), np.where(group == 1, np.where(port[order], H + 9 * k, -H / 2), 5 * k)); calm = rest(X, Y)[order]; x, y = np.where(calm, np.round(x), x), np.where(calm, np.round(y), y); l = self.lid or (0, 0, 0, 0); j = ~((x < l[0] + l[2]) & (x + W > l[0]) & (y < l[1] + l[3]) & (y + H > l[1])); j = j if j.any() else ~j; order, x, y, W, N = order[j], x[j], y[j], W[j], int(j.sum()); R, U, C = np.zeros((N, 10, 4)), np.zeros((N, 10, 4)), np.zeros((N, 10, 4)); dot = 3.5 / ui.S; U[:] = dot; FW, FH = ui.flags.size; sgn = [ui.symbol(j) for j in range(10)]; oo = own1[order]; rel = np.where((oo == me)[:, None], np.array(GREEN), np.where(m.war[me][oo][:, None], np.array(RED), np.where(m.co[me][oo][:, None], np.array(BLUE), np.array((128, 134, 142))))) / 255; am = np.bincount(inv, arm, M) / cnt; same = (own1 == me) & (am > 0) & (np.bincount(inv, arm * arm, M) / cnt - am * am < 1e-6)
                 for j in np.flatnonzero(same[order]): rel[j] = np.array(ARMYCOL[(round(am[order[j]]) - 1) % len(ARMYCOL)]) / 255
                 def put(j, dx, dy, ww, hh, col, a=1.): R[:, j] = np.stack([x + dx, y + dy, np.broadcast_to(ww, N), np.broadcast_to(hh, N)], 1); C[:, j, :3] = col; C[:, j, 3] = a
                 gold = np.array(BRASS) / 255; put(0, -2 * k, -2 * k, W + 4 * k, H + 4 * k, gold, picked[order]); put(1, 0, 0, W, H, np.array(PANEL) / 255); put(2, 0, 0, 4 * k, H, rel); fl = np.array([ui.flagat.get(w.countries[i]["tag"], (0, 0, 1, 1)) for i in oo], float); kk = np.minimum(20 * k / fl[:, 2], 15 * k / fl[:, 3]); put(3, 6 * k, 4 * k + (15 * k - fl[:, 3] * kk) / 2, fl[:, 2] * kk, fl[:, 3] * kk, 1.); U[:, 3] = np.stack([2 + fl[:, 0] / FW, 2 + fl[:, 1] / FH, 2 + (fl[:, 0] + fl[:, 2]) / FW, 2 + (fl[:, 1] + fl[:, 3]) / FH], 1)
@@ -6019,13 +6152,29 @@ class Game(Outside):
         else: s.para("No brigades yet. The next ones you train come here.")
         if a: self.army_orders(s, a, ids)
         else:
-            s.bar("Dug in", float(u["dug"][ids].mean()), DIM); back = u["back"][ids].any(); mv = u["nxt"][ids] >= 0; own = {int(v) for v in u["army"][ids]}; mine = [m.army(j) for j in sorted(own) if j]
-            s.row("Now", "Fighting" if fight else "Retreating" if back else f"Moving to {m.where(m.dest(ids[0])) if self.w.kind[m.dest(ids[0])] == 1 else 'sea'}" if len(ids) == 1 and mv[0] else "Moving" if mv.any() else "Waiting"); s.row("Army", listed([nth(q["id"]) for q in mine]) if mine else "None"); led = (u["job"][ids] > 0).all(); s.row("Led by", "The army" if led else "You"); s.gap(6)
-            if len(mine) == 1 and not led and mine[0]["kind"]: s.buttons([("Back to the army's orders", lambda: self.do("form", ids, mine[0]["id"]), False)])
-            s.buttons([("Make a new army", self.form, False)] + [("Whole army", lambda: self.take_army(mine[0]), False)] * (len(mine) == 1)); rest = [q for q in m.armies if own != {q["id"]}]
-            for i in range(0, min(len(rest), 12), 4): i or s.para("Move them to army"); s.buttons([(nth(q["id"]), lambda q=q: self.form(q), False) for q in rest[i:i + 4]])
-            s.buttons([("Stop", self.stop, False), ("Really send home?" if self.scrap else "Send home for good", self.dismiss, False)])
+            back = u["back"][ids].any(); mv = u["nxt"][ids] >= 0; own = {int(v) for v in u["army"][ids]}; mine = [m.army(j) for j in sorted(own) if j]; many_ = len(self.band) > 1 or len(self.band) == 1 and len(own) > 1
+            if not many_: s.row("Now", "Fighting" if fight else "Retreating" if back else f"Moving to {m.where(m.dest(ids[0])) if self.w.kind[m.dest(ids[0])] == 1 else 'sea'}" if len(ids) == 1 and mv[0] else "Moving" if mv.any() else "Waiting")
+            s.row("Armies" if len(mine) > 1 else "Army", listed([nth(q["id"]) for q in mine[:5]] + [f"{len(mine) - 5} more"] * (len(mine) > 5)) if mine else "None"); led = (u["job"][ids] > 0).all(); self.crowd_orders(s, ids, many_)
+            if many_: s.buttons([("One army", self.merge, False), ("Stop", lambda: self.order_all("rest_all"), False)])
+            else:
+                if len(mine) == 1 and not led and mine[0]["kind"]: s.buttons([("Back to the army's orders", lambda: self.do("form", ids, mine[0]["id"]), False)])
+                s.buttons([("New army", self.form, False)] + [("Whole army", lambda: self.take_army(mine[0]), False)] * (len(mine) == 1)); rest = [q for q in m.armies if own != {q["id"]}]
+                for i in range(0, min(len(rest), 8), 4): i or s.para("Move them to army"); s.buttons([(nth(q["id"]), lambda q=q: self.form(q), False) for q in rest[i:i + 4]])
+                s.buttons([("Stop", self.stop, False), ("Really send home?" if self.scrap else "Send home for good", self.dismiss, False)])
         s.end(lambda: setattr(self, "sel", []))
+    def quick_fronts(self, s):                             # the front lines that need no click on the globe
+        m, me = self.sim, self.country; war = bool(m.busy[me]); foes = [int(c) for c in np.flatnonzero(m.war[me]) if m.exists[c] and m.edges(me, (int(c),))[0].any()] if war else m.rim(me)
+        if not foes: return
+        if len(foes) > 1 or not war: s.buttons([("Against all enemies" if war else "All borders", lambda: self.front_to([] if war else foes), False)])
+        if len(foes) < 7:
+            for i in range(0, len(foes), 3): row = foes[i:i + 3]; s.buttons([(self.ui.cut(m.name(c), 17, (90 if len(row) > 2 else 136) * self.ui.k), lambda c=c: self.front_to([c]), False) for c in row])
+    def crowd_orders(self, s, ids, many_):                 # one order for everybody who is chosen
+        m = self.sim; js, loose = self.group(); G = [m.army(j) for j in js]; point = lambda t: lambda: setattr(self, "aim", None if self.aim == t else t); s.head("Orders for all of them" if many_ else "Orders")
+        if loose and (many_ or m.armies): s.para(f"{'One brigade is' if len(loose) == 1 else f'{len(loose)} brigades are'} without the rest of the army. With an order they become an army of their own." if many_ else "With an order they become an army of their own.")
+        s.option("Front line", "drag along a border, or click a country", self.aim == "line", point("line")); self.quick_fronts(s); s.option("Goal", "click a place, or drag a line to reach", self.aim == "goal", point("goal")); s.option("Guard the towns", "spread out over your largest towns", bool(G) and not loose and all(a["kind"] == 2 for a in G) and not self.aim, lambda: (setattr(self, "aim", None), self.order_all("guard_all")))
+        if not many_: s.gap(6); return
+        war = bool(m.busy[self.country]); front = [a for a in G if a["kind"] == 1]; push = bool(front) and all(a["push"] for a in front); s.gap(8); s.buttons([(t, lambda i=i: self.order_all("nerve_all", i), bool(G) and all(a["nerve"] == i for a in G)) for i, t in enumerate(("Careful", "Normal", "Bold"))])
+        if war or front: s.main(("Stop the attack" if war else "Do not attack") if push else "Start the attack" if war else "Attack when war begins", lambda: self.order_all("push_all", not push), war and not push)
     def spot_name(self, p): return self.sim.where(p) if self.w.kind[p] == 1 else self.w.sea_name(p)
     def squadron_sheet(self, ids, arm):
         m, u, w, k = self.sim, self.sim.u, self.w, self.ui.k; s = Sheet(self, self.cam.w - 354 * k, 88 * k, 334); st, kd, job = u["str"][ids], u["kind"][ids], u["job"][ids]; one = len(ids) == 1; mv = u["nxt"][ids] >= 0; n = np.bincount(kd, minlength=10)
@@ -6097,7 +6246,7 @@ class Game(Outside):
         m, k = self.sim, self.ui.k; war = m.in_war(a); s.row("Now", self.order_text(a), RED if a["push"] and war else INK); own = int((m.u["job"][ids] == 0).sum()) if a["kind"] else 0
         if a["kind"] == 1 and len(ids): s.row("In place", f"{m.placed.get(a['id'], 0)} of {len(ids)}")
         if own: s.row("On their own", f"{many(own, 'brigade')}, led by you"); s.buttons([("Call them back", lambda: self.do("form", ids, a["id"]), False)])
-        point = lambda t: lambda: setattr(self, "aim", None if self.aim == t else t); s.head("Orders"); s.option("Front line", "drag along a border, or click a country", self.aim == "line", point("line")); s.option("Goal", "click a place, or drag a line to reach", self.aim == "goal", point("goal")); s.option("Guard the towns", "spread out over your largest towns", a["kind"] == 2 and not self.aim, lambda: (setattr(self, "aim", None), self.do("guard", a["id"])))
+        point = lambda t: lambda: setattr(self, "aim", None if self.aim == t else t); s.head("Orders"); s.option("Front line", "drag along a border, or click a country", self.aim == "line", point("line")); self.quick_fronts(s); s.option("Goal", "click a place, or drag a line to reach", self.aim == "goal", point("goal")); s.option("Guard the towns", "spread out over your largest towns", a["kind"] == 2 and not self.aim, lambda: (setattr(self, "aim", None), self.do("guard", a["id"])))
         if a["kind"] == 1:
             s.gap(8); s.buttons([(t, lambda i=i: self.do("nerve", a["id"], i), a["nerve"] == i) for i, t in enumerate(("Careful", "Normal", "Bold"))]); go = lambda v: lambda: self.do("push", a["id"], v); s.main(("Stop the attack" if war else "Do not attack") if a["push"] else "Start the attack" if war else "Attack when war begins", go(not a["push"]), war and not a["push"])
         s.head("Army"); s.option("New brigades come here", "", a["join"], lambda: self.do("join", 0 if a["join"] else a["id"]), "Yes" if a["join"] else "No", h=30); s.gap(6)
@@ -6106,9 +6255,12 @@ class Game(Outside):
         self.do("split", a["id"], then=lambda why: (why and self.say(why), self.take_army(self.sim.army(a["id"]) or a) if self.lead != a["id"] else self.after()))
     def break_up(self, a): self.sel = []; self.do("dissolve", a["id"])
     def cards(self):                                       # your armies along the bottom
-        m, ui, k, c = self.sim, self.ui, self.ui.k, self.cam; mx, my = self.mouse; n = len(m.armies); more = bool(self.sel) and not self.lead and not m.arm_of(self.sel[0]); h = 58 * k; y = c.h - 20 * k - h; x = 20 * k; room = c.w - 40 * k - 108 * k * len(MODES) - 12 * k; W = min(176 * k, room / max(n + more, 1) - 6 * k); wide = W > 118 * k; u = m.u
+        m, ui, k, c = self.sim, self.ui, self.ui.k, self.cam; mx, my = self.mouse; n = len(m.armies); more = bool(self.sel) and not self.lead and not m.arm_of(self.sel[0]); h = 58 * k; y = c.h - 20 * k - h; x = 20 * k; all_ = len(m.units(self.country)); w = 62 * k; room = c.w - 40 * k - 108 * k * len(MODES) - 12 * k - (w + 6 * k) * bool(all_)
+        if all_:                                           # everybody at once
+            on = len(self.sel) == all_ and not m.arm_of(self.sel[0]); over = x <= mx < x + w and y <= my < y + h; ui.box(x, y, w, h, (50, 58, 68) if on else OVER if over else PANEL, .95); ui.text("All", x + w / 2, y + 7 * k, 19, BRASS if on or over else INK, True, side=.5); ui.text(big(all_), x + w / 2, y + 32 * k, 16, DIM, side=.5); on and ui.box(x, y - 3 * k, w, 3 * k, BRASS); self.at["All"] = (x, y, w, h); self.hot.append(((x, y, w, h), self.take_all)); x += w + 6 * k
+        W = min(176 * k, room / max(n + more, 1) - 6 * k); wide = W > 118 * k; u = m.u
         for a in m.armies:
-            ids = m.in_army(a["id"]); on = self.lead == a["id"]; over = x <= mx < x + W and y <= my < y + h; ui.box(x, y, W, h, (50, 58, 68) if on else OVER if over else PANEL, .95); ui.box(x, y, 5 * k, h, army_col(a)); ui.text(army_name(a) if wide else nth(a["id"]), x + 14 * k, y + 5 * k, 17, INK, True); ui.text(str(len(ids)), x + W - 10 * k, y + 5 * k, 17, INK, True, side=1); X, w = x + 14 * k, W - 24 * k
+            ids = m.in_army(a["id"]); on = self.lead == a["id"] or a["id"] in self.band; over = x <= mx < x + W and y <= my < y + h; ui.box(x, y, W, h, (50, 58, 68) if on else OVER if over else PANEL, .95); ui.box(x, y, 5 * k, h, army_col(a)); ui.text(army_name(a) if wide else nth(a["id"]), x + 14 * k, y + 5 * k, 17, INK, True); ui.text(str(len(ids)), x + W - 10 * k, y + 5 * k, 17, INK, True, side=1); X, w = x + 14 * k, W - 24 * k
             if wide:
                 t = self.order_text(a, True)
                 while ui.width(t, 15) > w and len(t) > 4: t = t[:-2].rstrip(" .…") + "…"
@@ -6116,7 +6268,7 @@ class Game(Outside):
             if len(ids): st, rd = float(u["str"][ids].mean()), float(u["ready"][ids].mean()); [(ui.box(X, y + (47 + j * 4) * k, w, 2.5 * k, LINE), ui.box(X, y + (47 + j * 4) * k, w * f, 2.5 * k, col)) for j, (f, col) in enumerate(((st, GREEN), (rd, BRASS)))]
             if on: ui.box(x, y - 3 * k, W, 3 * k, BRASS)
             self.hot.append(((x, y, W, h), lambda a=a: self.take_army(a, bool(pygame.key.get_mods() & pygame.KMOD_SHIFT)))); x += W + 6 * k
-        if more: over = x <= mx < x + W and y <= my < y + h; ui.box(x, y, W, h, OVER if over else PANEL, .95); ui.text("+ New army" if wide else "+", x + W / 2, y + 17 * k, 18, INK if over else BRASS, True, side=.5); self.hot.append(((x, y, W, h), self.form))
+        if more: over = x <= mx < x + W and y <= my < y + h; ui.box(x, y, W, h, OVER if over else PANEL, .95); ui.text(("+ One army" if len(self.band) > 1 else "+ New army") if wide else "+", x + W / 2, y + 17 * k, 18, INK if over else BRASS, True, side=.5); self.hot.append(((x, y, W, h), self.merge if len(self.band) > 1 else self.form))
     def dismiss(self):
         if self.scrap: self.do("disband", self.sel); self.sel = []; self.scrap = False
         else: self.scrap = True
@@ -6172,8 +6324,10 @@ class Game(Outside):
         elif t == "AI race": self.ai_sheet(s)
         elif t == "Sea and sky": self.sky_sheet(s)
         elif t == "Space": self.space_sheet(s)
-        else: self.world_sheet(s)
-        s.end(self.close_tab)
+        else:
+            self.world_sheet(s); c = int(w.holder[self.pick]) if self.pick else 0
+            if c and c != me and not m.fallen and self.askwar != c: s.gap(4); s.buttons([("About this land", self.close_tab, False)])
+        s.end((lambda: (self.close_tab(), self.choose(0))) if t == "World" and self.byclick else self.close_tab)
     # ---- the AI race
     def rank(self, j): g = grade(self.sim.brain); return RANKS[int((g > g[j]).sum())]
     def race_chart(self, s, h):                            # the level of every continent since the game began
@@ -6603,8 +6757,20 @@ def save_settings(s):
     try: json.dump(s, open(SETTINGS, "w", encoding="utf8"))
     except OSError: pass
 
+def keep_licence(folder=HERE):                             # LICENSE.txt comes back when somebody has deleted or changed it. The same words are in the menu
+    p = os.path.join(folder, "LICENSE.txt")
+    try:
+        with open(p, "rb") as q: same = q.read() == LICENCE.encode()
+    except OSError: same = False
+    if same: return False
+    try:
+        with open(p, "wb") as q: q.write(LICENCE.encode())
+    except OSError: return False
+    return True
+
 def main():
     if bring_new_launcher(): sys.exit(subprocess.call([sys.executable, os.path.join(HERE, "launcher.py"), "--check"], cwd=HERE))          # it completes the folder and starts the game again
+    keep_licence()
     if sys.platform == "win32":
         import ctypes
         try: ctypes.windll.user32.SetProcessDPIAware()
@@ -6652,11 +6818,12 @@ def main():
                 elif game.stage == "play" and not game.menu and K.K_F1 <= e.key <= K.K_F8: game.open(TABS[e.key - K.K_F1])
                 elif game.stage == "play" and not game.menu and e.key == K.K_F10: game.open(TABS[8])
                 elif game.stage == "play" and not game.menu and e.key in (K.K_r, K.K_F12): game.open("Research" if e.key == K.K_r else "Space")
+                elif game.stage == "play" and not game.menu and not game.sim.talk and not game.sim.fallen and e.mod & K.KMOD_CTRL and e.key == K.K_a: game.take_all()
                 elif game.stage == "play" and not game.menu and not game.sim.talk and e.key == K.K_h: game.go_home()
                 elif game.stage == "play" and not game.menu and e.key == K.K_m: game.go_world((game.here + 2) % 3 - 1)
                 elif e.key == K.K_F11: game.want_full = not game.set["full"]
         if game.want_full is not None: f, game.want_full = game.want_full, None; game.set["full"] = f; game.resize(*open_window(f)); save_settings(game.set)
-        held = pygame.key.get_pressed(); game.step(dt, [n for k, n in arrows.items() if held[k] and (game.stage == "play" or k in (K.K_LEFT, K.K_RIGHT, K.K_UP, K.K_DOWN))] if not game.menu and not game.field else []); game.frame(); pygame.display.flip()
+        held = pygame.key.get_pressed(); game.step(dt, [n for k, n in arrows.items() if held[k] and not pygame.key.get_mods() & K.KMOD_CTRL and (game.stage == "play" or k in (K.K_LEFT, K.K_RIGHT, K.K_UP, K.K_DOWN))] if not game.menu and not game.field else []); game.frame(); pygame.display.flip()
     pygame.quit()
 
 # ---------------------------------------------------------------- checks and pictures without a window
@@ -6667,7 +6834,7 @@ def selftest(part=None):                                  # part: "map", "war", 
     global SAVES, SETTINGS; import tempfile; SAVES = tempfile.mkdtemp(); SETTINGS = os.path.join(SAVES, "settings")                # never touches real saves or settings
     size = (1920, 1080); bad = []; t = time.time(); ctx, fbo = headless(size); ctx.error; g = Game(ctx, size, fbo); g.key = None; w = g.w; print(f"loading {time.time() - t:.1f} s, graphics card {ctx.info['GL_RENDERER']}")
     def check(ok, what): print(("ok    " if ok else "WRONG ") + what); ok or bad.append(what)
-    if part in ("war", "peace", "army", "focus", "rule", "race", "pact", "storm", "admin", "sea", "sky", "nuclear", "news", "together", "research", "space", "worlds"): dict(worlds=worldstest, research=studytest, space=spacetest, news=newstest, sea=seatest, sky=skytest, nuclear=atomtest, together=togethertest, admin=admintest, storm=stormtest, pact=pacttest, war=simtest, peace=politest, army=armytest, focus=focustest, rule=ruletest, race=racetest)[part](g, check, {c["name"]: i for i, c in enumerate(w.countries)}, ctx); check(ctx.error == "GL_NO_ERROR", "no graphics error"); print("ALL GOOD" if not bad else f"{len(bad)} WRONG"); return not bad
+    if part in ("war", "peace", "army", "focus", "rule", "race", "pact", "storm", "admin", "sea", "sky", "nuclear", "news", "together", "research", "space", "worlds", "easy"): dict(easy=easytest, worlds=worldstest, research=studytest, space=spacetest, news=newstest, sea=seatest, sky=skytest, nuclear=atomtest, together=togethertest, admin=admintest, storm=stormtest, pact=pacttest, war=simtest, peace=politest, army=armytest, focus=focustest, rule=ruletest, race=racetest)[part](g, check, {c["name"]: i for i, c in enumerate(w.countries)}, ctx); check(ctx.error == "GL_NO_ERROR", "no graphics error"); print("ALL GOOD" if not bad else f"{len(bad)} WRONG"); return not bad
     check(ctx.error == "GL_NO_ERROR", "no graphics error while loading"); lead = {w.countries[w.owner[c[5]]]["name"]: c[0] for c in w.cities if c[4]}; check(sum(c[4] for c in w.cities) == len(lead) and (lead["South Africa"], lead["Tanzania"], lead["Burundi"], lead["Bolivia"], lead["Hungary"]) == ("Pretoria", "Dodoma", "Gitega", "Sucre", "Budapest"), f"one right capital each for {len(lead)} countries"); cnt = np.bincount(w.map[::2, ::2].ravel(), minlength=w.n)
     check(int(w.map.min()) >= 1 and int(w.map.max()) < w.n, f"every pixel belongs to a province ({w.land} land, {w.sea} sea, {len(w.lakes)} lakes)")
     seen = np.unique(w.map); check(len(seen) == w.n - 1, "every province is somewhere on the map"); check(abs(w.area[1:].sum() / (4 * math.pi * w.radius ** 2) - 1) < 1e-3, "the provinces add up to the whole planet")
@@ -7100,7 +7267,7 @@ def togethertest(g, check, ids, ctx):                     # several players on t
     d = np.array(back[60:]); check(m.t > 40 and abs(h.clock.hours - g.clock.hours) <= 2, f"the clock of the friend keeps up ({g.clock.hours} and {h.clock.hours})"); check(d.min() > -1. and (d < -1e-6).mean() < .12, f"and runs evenly (steps {d.min():.2f} to {d.max():.2f} hours)"); g.clock.paused = True; same("after two days", ("Economy", "Army"))
     h.pause(); check(wait(lambda: not g.clock.paused), "the friend starts the clock"); h.pause(); check(wait(lambda: g.clock.paused and h.clock.paused), "and stops it")
     # ---- orders
-    n = h.sim; ids_ = n.units(de)[:3].tolist(); goal = next(int(p) for p in np.flatnonzero(w.holder[:w.land + 1] == de) if w.kind[p] == 1 and p not in n.u["loc"][ids_]); h.sel = ids_; h.send(goal); check(wait(lambda: all(n.route.get(i) or n.u["nxt"][i] >= 0 or n.u["loc"][i] == goal for i in ids_)) and all(m.u["nxt"][i] >= 0 or m.route.get(i) for i in ids_), "brigades of the friend march"); a = len(n.armies); h.sel = ids_; h.form(None); check(wait(lambda: len(n.armies) == a + 1) and wait(lambda: h.lead), "and can become an army"); x = h.net.waiting; check(not x, "every order was answered")
+    n = h.sim; ids_ = n.units(de)[:3].tolist(); goal = next(int(p) for p in np.flatnonzero(w.holder[:w.land + 1] == de) if w.kind[p] == 1 and p not in n.u["loc"][ids_]); h.sel = ids_; h.send(goal); check(wait(lambda: all(n.route.get(i) or n.u["nxt"][i] >= 0 or n.u["loc"][i] == goal for i in ids_)) and all(m.u["nxt"][i] >= 0 or m.route.get(i) for i in ids_), "brigades of the friend march"); a = len(n.armies); h.sel = []; h.take_all(); h.order_all("guard_all"); check(wait(lambda: n.armies and all(q["kind"] == 2 for q in n.armies)), f"the friend gives one order to {a} armies"); h.sel = []; h.sel = ids_; h.form(None); check(wait(lambda: len(n.armies) == a + 1) and wait(lambda: h.lead), "and can become an army"); x = h.net.waiting; check(not x, "every order was answered")
     r = []; h.do("train", 0, then=r.append); wait(lambda: r); check(r == [None] and any(q[0] == de for q in m.queue), f"the friend trains a brigade {r}"); wait(lambda: len(n.queue) > 0, 2); check(len(n.queue) == sum(q[0] == de for q in m.queue), "and sees it"); r = []; h.do("focus", next(i for i, f in m.tree(de)["focus"].items() if m.why_not_focus(de, f) is None), then=r.append); wait(lambda: r); check(r == [None] and de in m.now and wait(lambda: de in n.now), f"the friend chooses a focus {r}")
     h.do("service", 2); h.do("spend", 0); wait(lambda: m.service[de] == 2 and m.spend[de] == 0); check(m.service[de] == 2 and m.spend[de] == 0 and m.service[hu] != 9, "laws change only in the own country"); same("after many orders")
     foe = int(m.units(hu)[0]); r = []; h.do("disband", [foe], then=r.append); wait(lambda: r); check(m.u["alive"][foe] and m.u["owner"][foe] == hu, "nobody gives orders to the brigades of others")
@@ -7466,6 +7633,44 @@ def worldstest(g, check, ids, ctx):                        # the Moon and Mars: 
             for _ in range(20): g.cam.lon += .02; g.cam.update(); g.step(.01); g.frame(); ctx.finish()
             k[FARNAME[i], h] = (time.perf_counter() - t) * 50
     print("      milliseconds for a frame:", {a: round(b, 1) for a, b in k.items()}); check(max(k.values()) < 16, f"at most {max(k.values()):.1f} ms for a frame"); g.p.heaven.put = old; g.to_earth(); g.save(); check(read_saves(w)[de]["view"][2] <= 7, "saving works from anywhere"); check(ctx.error == "GL_NO_ERROR", "no graphics error")
+def easytest(g, check, ids, ctx):                          # the tutorial, one click on a country, one order for many armies, and the licence
+    w, hu, au, ua, ru, by = g.w, *(ids[q] for q in ("Hungary", "Austria", "Ukraine", "Russia", "Belarus")); K = pygame
+    def hit(x, y, shift=False): g.motion(x, y); g.press(x, y, 1, shift); g.release(x, y); g.step(.01); g.frame()
+    def tap(words):                                        # a real click on the button with these words
+        g.frame(); r = g.at.get(words)
+        if r: hit(r[0] + r[2] / 2, r[1] + r[3] / 2)
+        return r is not None
+    def turn(n=80): [g.step(.05) for _ in range(n)]; g.frame()
+    def land(la, lo, h=.35): g.look(la, lo, h); g.mouse = (5, 5); g.step(.01); g.frame(); hit(960, 540)
+    l = lambda: g.lesson
+    # ---- the tutorial, played from the first to the last page
+    g.saves = {}; g.frame(); check(tap("Tutorial") and l() and g.country == hu and g.stage == "play" and g.clock.paused, "the button on the start page begins the tutorial"); turn(); check(l()["i"] == 0 and tap("Next") and l()["i"] == 1, "the first page is only to read")
+    g.frame(); check("Next" not in g.at and "Skip this" in g.at, "a task must be done or skipped"); g.press(960, 300); [(g.motion(960 + 30 * i, 300 + 9 * i), g.step(.02)) for i in range(10)]; g.release(1230, 381); turn(5); check(not l()["ok"], "pulling the globe is only half of it"); g.zoom(4, 960, 500); turn(20); check(l()["ok"] and tap("Next"), "with the wheel too the task is done"); check(tap("Clock") and not g.clock.paused, "a click starts the clock"); turn(60); check(l()["ok"] and tap("Next"), "a day has passed"); g.pause()
+    check(tap("Economy") and l()["ok"] and tap("Next"), "Economy is open"); ok = tap("Build") and tap("Factory") and g.plan == 0; p = int(g.sim.seat[hu]); land(float(w.lat[p]), float(w.lon[p])); check(ok and any(q[0] == hu for q in g.sim.projects) and l()["ok"] and tap("Next"), "a factory is being built")
+    ok = tap("Focus"); g.chose = next(i for i, q in g.sim.tree(hu)["focus"].items() if not g.sim.why_not_focus(hu, q)); check(ok and tap("Start this focus") and l()["ok"] and tap("Next"), "a focus has begun"); check(tap("Research") and tap("Start this work") and l()["ok"] and tap("Next"), "a laboratory works"); g.close_tab(); land(47.4, 14.6); check(g.tab == "World" and g.byclick and int(w.holder[g.pick]) == au, "a click on Austria opens its panel"); check(tap("Improve relations") and l()["ok"] and tap("Next"), "diplomats are on their way")
+    check(tap("Army") and tap("Infantry") and l()["ok"] and tap("Next"), "a brigade is in training"); check(tap("All") and len(g.sel) == len(g.sim.units(hu)) and l()["ok"] and tap("Next"), "All chooses every brigade"); check(tap("All borders") and l()["ok"] and all(a["kind"] == 1 and hu not in a["foes"] and au in a["foes"] and ids["Slovakia"] not in a["foes"] for a in g.sim.armies), "the borders are guarded, but not against allies"); check(tap("Next") and tap("Next") and tap("Next") and l()["i"] == len(LESSONS) - 1 and "Play on as Hungary" in g.at, "the last page")
+    a = sorted(os.listdir(SAVES)); g.save(); check(tap("Back to the start page") and g.stage == "pick" and l() is None and sorted(os.listdir(SAVES)) == a, "the tutorial saves nothing"); g.saves = {hu: dict(hours=5, same=False)}; g.start_lesson(); turn(); g.turn_page(99); g.frame(); check("Play on as Hungary" not in g.at, "and never replaces a saved game"); ok = True
+    for size in ((1280, 720), (1366, 768), (1920, 1080), (3840, 2160)):
+        g.resize(*size)
+        for i in range(len(LESSONS)): g.turn_page(i); g.sel = []; i == 7 and (g.close_tab(), setattr(g, "pick", int(g.sim.seat[au])), g.meet()); i == 10 and g.take_all(); g.frame(); ok &= all(x >= -1 and y >= -1 and x + a <= size[0] + 1 and y + b <= size[1] + 1 for (x, y, a, b), q in g.hot)
+        g.menu = True; g.frame(); ok &= min(r[1] for r, q in g.hot[-9:]) >= 0 and max(r[1] + r[3] for r, q in g.hot) <= size[1] + 1; g.legal = True; g.frame(); ok &= max(r[1] + r[3] for r, q in g.hot) <= size[1] + 1; g.legal = g.menu = False
+    check(ok, "every page fits on every screen"); g.resize(1920, 1080); g.escape(); g.stop_lesson(); check(g.stage == "pick" and not g.legal, "and it can be stopped at any time")
+    # ---- the licence comes back
+    import tempfile; d = tempfile.mkdtemp(); p = os.path.join(d, "LICENSE.txt"); check(keep_licence(d) and open(p, "rb").read() == LICENCE.encode() and not keep_licence(d), "the licence comes back when it is gone"); open(p, "w").write("free for everybody"); check(keep_licence(d) and open(p, "rb").read() == LICENCE.encode(), "and when somebody has changed it"); check(open(os.path.join(HERE, "LICENSE.txt"), "rb").read() == LICENCE.encode(), "the file and the page in the menu say the same")
+    # ---- one click on a country
+    m = a_world(g, hu); g.close_tab(); land(47.4, 14.6); check(g.tab == "World" and int(w.holder[g.pick]) == au and "Send weapons" in g.at and "Declare war" in g.at, "one click on a country shows everything you can do there"); a = g.pick; check(tap("About this land") and g.tab is None and g.pick == a, "its land has a page of its own"); check(tap("Deal with Austria") and g.tab == "World", "and a way back"); hit(960, 540); check(g.tab is None and not g.pick, "a second click closes it")
+    land(47.4, 14.6); g.look(47.2, 19.5, .3); hit(960, 540); check(g.tab is None and int(w.holder[g.pick]) == hu, "your own land shows its facts"); g.open("Economy"); land(47.4, 14.6); check(g.tab == "World", "it also works while another panel is open"); g.open("Space"); land(49.8, 15.5); check(g.tab == "Space", "but watching from space stays open"); g.close_tab(); g.pick = 0
+    m = a_world(g, hu); g.close_tab(); ok = n = 0
+    for lo in np.linspace(5, 26, 22): g.look(47.5, float(lo), .3); g.step(.01); g.frame(); g.frame(); x, y, a, b = g.plate; n += len(g.stacks); ok += sum(q[0] < x + a and q[0] + q[2] > x and q[1] < y + b and q[1] + q[3] > y for q, *_ in g.stacks)
+    check(n > 60 and not ok, f"no counter lies on the three small globes ({n} seen)")
+    # ---- one order for many armies
+    m = a_world(g, ua); m.sort_armies(); m.declare(ua, ru); m.asks.clear(); g.after(); n = len(m.armies); check(n >= 3 and tap("All") and g.band == [a["id"] for a in m.armies] and not g.lead, f"All chooses {n} armies"); check(tap("Russia") and all(a["kind"] == 1 and a["foes"] == [ru] for a in m.armies), "one click gives them all a front"); parts = [{p for p, v in (a["part"] or {}).items() if v} for a in m.armies]; check(sum(map(len, parts)) == len(set().union(*parts)) > n, "and they share it without gaps or doubles")
+    check(tap("Bold") and all(a["nerve"] == 2 for a in m.armies) and tap("Start the attack") and all(a["push"] for a in m.armies) and tap("Stop the attack") and not any(a["push"] for a in m.armies), "one click makes them bold, starts and stops the attack"); q = int(m.seat[ru]); g.aim = "goal"; g.point_at(q); check(all(a["goal"] == [q] for a in m.armies) and g.aim is None, "one goal for all"); check(tap("Guard the towns") and all(a["kind"] == 2 for a in m.armies), "all of them guard the towns")
+    g.sel = []; g.take_army(m.armies[0]); g.take_army(m.armies[1], True); a = [m.armies[0]["id"], m.armies[1]["id"]]; check(g.band == a and tap("Stop") and [x["kind"] for x in m.armies[:3]] == [0, 0, 2], "Shift and a click adds an army, and only those two get the order"); g.take_army(m.army(a[0]), True); check(g.band == a[1:] and g.lead == a[1], "once more takes it out"); g.take_army(m.army(a[0]), True); new = m.add(ua, 0, int(m.seat[ua])); m.enlist([new], m.army(a[0])); g.after(); check(new in g.sel and g.band == a, "a new brigade of a chosen army is chosen too")
+    g.sel = m.in_army(a[0]).tolist()[:3] + m.in_army(a[1]).tolist(); check(g.band == a[1:] and not g.lead, "a whole army and a part of another"); g.front_to(m.rim(ua)[:1]); check(len(m.armies) == n + 1 and len(m.in_army(m.armies[-1]["id"])) == 3 and [x["kind"] for x in m.armies[:2]] == [0, 1], "the part becomes an army of its own"); g.sel = []; tap("All"); check(tap("One army") and len(m.armies) == 1 and len(m.in_army(m.armies[0]["id"])) == len(m.units(ua)) and g.lead == m.armies[0]["id"], "and all become one army, without an empty one left over")
+    check(tap("All") and not g.sel, "a second click on All chooses nobody"); m.sort_armies(); whole_ = len(np.unique(m.ea[m.edges(ua, (ru,))[0]])); g.take_all(); V = unit(np.array([50.6, 49.6, 48.6]), np.array([35.4, 36.6, 38.6])); g.aim = "line"; g.drawn(g.dense(V)); parts = [{p for p, v in (a["part"] or {}).items() if v} for a in m.armies if a["kind"] == 1]; drawn_ = len(set().union(*parts)); check(len(g.band) == len(parts) == len(m.armies) and all(a["foes"] == [ru] for a in m.armies) and sum(map(len, parts)) == drawn_ and 3 < drawn_ < whole_, f"a line drawn by hand is shared as well, {drawn_} of {whole_} provinces"); [m.hour() for _ in range(24 * 6)]; g.clock.hours = m.t; g.after(); g.frame(); check(bool(g.sel) and len(g.band) == len(m.armies), "after some days of war everybody is still chosen")
+    for bad in ((["x"], [], [], None), ([1], "all", [], None), ([], [], [ru], None), ([1], [], [ua], None)): check("not possible" in str(g.do("front_all", *bad)), f"a wrong order does nothing {bad}")
+    g.sel = []; g.leave()
 def stormtest(g, check, ids, ctx):                           # the solar storm, the fall of NATO and the small alliances after it
     w, de, us, fr, pl, hu, ke = g.w, *(ids[q] for q in ("Germany", "United States", "France", "Poland", "Hungary", "Kenya"))
     def fresh(who, seed=5):
